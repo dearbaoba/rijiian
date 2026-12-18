@@ -232,4 +232,8 @@ class Prefs(ctx: Context) {
     var autoSwipe: Boolean
         get() = p.getBoolean("autoswipe", false)
         set(v) { p.edit().putBoolean("autoswipe", v).apply() }
+
+    var grokKey: String
+        get() = p.getString("grok_key", "") ?: ""
+        set(v) { p.edit().putString("grok_key", v.trim()).apply() }
 }

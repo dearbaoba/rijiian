@@ -11,6 +11,7 @@ import android.view.Gravity
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
+import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.TextView
@@ -87,11 +88,18 @@ class MainActivity : AppCompatActivity() {
         } catch (_: Exception) {
             "1.0.0"
         }
-        findViewById<TextView>(R.id.version_label).text = "日笺 $ver · 没有网络权限，记录只在这台手机上"
+        findViewById<TextView>(R.id.version_label).text = "日笺 $ver · 生成简报时才把当天记录发给 Grok"
         findViewById<TextView>(R.id.settings_note).text =
             "无障碍用来读屏幕上的文章、聊天、输入和字幕。通知使用权用来知道正在放什么歌、什么视频。听得见但屏幕上没有字的声音，记不下来。\n\n" +
+                "填了 API 密钥之后，点生成简报才会把这一天的记录发给 Grok。不生成的时候不上传。密钥只留在这台手机上。\n\n" +
                 "如果无障碍里点不开日笺：系统设置 → 应用 → 日笺 → 右上角 ⋮ → 允许受限制的设置，然后再回来打开。\n\n" +
                 "华为、小米、OPPO 还会在电池里把后台杀掉。请到应用信息里把日笺设成不限制或允许后台活动，否则过几天就停了。"
+        val keyBox = findViewById<EditText>(R.id.grok_key)
+        if (prefs.grokKey.isNotEmpty()) keyBox.setText(prefs.grokKey)
+        findViewById<View>(R.id.btn_grok_save).setOnClickListener {
+            prefs.grokKey = keyBox.text?.toString().orEmpty()
+            toast(if (prefs.grokKey.isEmpty()) "已清空，简报改回手机本地写" else "密钥已保存在这台手机上")
+        }
         showPage(R.id.nav_today)
     }
 
@@ -325,15 +333,17 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun generate(day: String) {
-        toast("正在整理 ${Times.prettyDay(day)}")
+        val remote = prefs.grokKey.isNotBlank()
+        toast(if (remote) "正在交给 Grok 写 ${Times.prettyDay(day)}" else "正在整理 ${Times.prettyDay(day)}")
         Thread {
-            val composed = Briefings.generate(this, day)
+            val made = Briefings.generate(this, day)
             runOnUiThread {
                 if (isDestroyed) return@runOnUiThread
                 selectedDay = day
-                showBody(composed.body)
+                showBody(made.composed.body)
                 findViewById<com.google.android.material.bottomnavigation.BottomNavigationView>(R.id.nav).selectedItemId = R.id.nav_brief
                 reload()
+                if (!made.note.isNullOrBlank()) toast(made.note)
             }
         }.start()
     }

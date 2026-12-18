@@ -301,6 +301,42 @@
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
                         android:layout_marginTop="22dp"
+                        android:text="用 Grok 写简报"
+                        android:textColor="@color/fg"
+                        android:textSize="15sp" />
+
+                    <EditText
+                        android:id="@+id/grok_key"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="8dp"
+                        android:hint="粘贴 API 密钥"
+                        android:importantForAutofill="no"
+                        android:inputType="textPassword"
+                        android:textColor="@color/fg"
+                        android:textColorHint="@color/muted"
+                        android:textSize="15sp" />
+
+                    <TextView
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="6dp"
+                        android:text="SuperGrok 订阅不能直接登录这个应用。到 console.x.ai 创建 API 密钥，费用和订阅是分开算的。只有你点生成简报时，这一天的记录才会发给 Grok。不填就继续用手机本地写。"
+                        android:textColor="@color/muted"
+                        android:textSize="13sp" />
+
+                    <com.google.android.material.button.MaterialButton
+                        android:id="@+id/btn_grok_save"
+                        style="@style/Widget.Material3.Button.OutlinedButton"
+                        android:layout_width="match_parent"
+                        android:layout_height="48dp"
+                        android:layout_marginTop="8dp"
+                        android:text="保存密钥" />
+
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="22dp"
                         android:text="需要打开的权限"
                         android:textColor="@color/fg"
                         android:textSize="15sp" />
