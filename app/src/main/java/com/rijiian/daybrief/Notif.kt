@@ -30,6 +30,13 @@ object Notif {
             Intent(ctx, MainActivity::class.java),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
+        val toggle = PendingIntent.getBroadcast(
+            ctx,
+            2,
+            Intent(ctx, SwipeToggle::class.java).setAction(SwipeToggle.ACTION),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+        val action = if (AutoSwipe.running) "停止上滑" else "开始上滑"
         return NotificationCompat.Builder(ctx, CHANNEL_MONITOR)
             .setSmallIcon(R.drawable.ic_stat)
             .setContentTitle("日笺正在记录")
@@ -37,6 +44,7 @@ object Notif {
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .setContentIntent(open)
+            .addAction(0, action, toggle)
             .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
             .build()
     }

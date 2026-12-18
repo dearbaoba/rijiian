@@ -76,6 +76,10 @@
         </receiver>
 
         <receiver
+            android:name=".SwipeToggle"
+            android:exported="false" />
+
+        <receiver
             android:name=".BriefingReceiver"
             android:exported="false" />
     </application>
