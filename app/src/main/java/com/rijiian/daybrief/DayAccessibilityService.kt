@@ -40,12 +40,19 @@ class DayAccessibilityService : AccessibilityService() {
 
     override fun onServiceConnected() {
         super.onServiceConnected()
+        val info = serviceInfo
+        info.eventTypes = info.eventTypes or
+            AccessibilityEvent.TYPE_VIEW_SCROLLED or
+            AccessibilityEvent.TYPE_VIEW_LONG_CLICKED or
+            AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED or
+            AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED or
+            AccessibilityEvent.TYPE_VIEW_CLICKED or
+            AccessibilityEvent.TYPE_VIEW_TEXT_CHANGED
         if (Build.VERSION.SDK_INT >= 34) {
-            val info = serviceInfo
             info.flags = info.flags and AccessibilityServiceInfo.FLAG_SEND_MOTION_EVENTS.inv()
             info.motionEventSources = 0
-            serviceInfo = info
         }
+        serviceInfo = info
         getSharedPreferences("rijiian", MODE_PRIVATE).registerOnSharedPreferenceChangeListener(prefWatch)
         val filter = IntentFilter(Intent.ACTION_SCREEN_OFF)
         val rx = object : BroadcastReceiver() {

@@ -16,12 +16,18 @@ class AutoSwipe(private val service: AccessibilityService) {
     private var video = false
     private var pkg = ""
     private var ignoreUntil = 0L
+    private var seenPkg = ""
+    private var seenText = ""
+    private var stableAt = 0L
+    private var lastPeekAt = 0L
     private val next = Runnable { step() }
 
     fun stop() {
         if (!running) return
         running = false
         handler.removeCallbacks(next)
+        ignoreUntil = System.currentTimeMillis() + 1_500
+        stableAt = 0L
         show("自动上滑已停")
     }
 
@@ -31,14 +37,17 @@ class AutoSwipe(private val service: AccessibilityService) {
             return
         }
         val now = System.currentTimeMillis()
-        val eventPkg = event.packageName?.toString().orEmpty()
+        val eventPkg = resolvePkg(event)
         when (event.eventType) {
             AccessibilityEvent.TYPE_VIEW_SCROLLED -> {
                 if (now < ignoreUntil) return
                 when (direction(event)) {
-                    1 -> if (!running) arm(eventPkg)
                     -1 -> if (running) stop()
+                    else -> if (!running) arm(eventPkg)
                 }
+            }
+            AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED -> {
+                if (!running && now >= ignoreUntil) noteContent(eventPkg, now)
             }
             AccessibilityEvent.TYPE_VIEW_CLICKED,
             AccessibilityEvent.TYPE_VIEW_LONG_CLICKED,
@@ -46,6 +55,78 @@ class AutoSwipe(private val service: AccessibilityService) {
             -> if (running && now >= ignoreUntil) stop()
             AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED -> if (running && eventPkg.isNotBlank() && eventPkg != pkg && !Apps.isIgnored(eventPkg)) stop()
         }
+    }
+
+    private fun resolvePkg(event: AccessibilityEvent): String {
+        val named = event.packageName?.toString().orEmpty()
+        if (named.isNotBlank() && !Apps.isIgnored(named)) return named
+        val root = service.rootInActiveWindow ?: return named
+        val pkgName = root.packageName?.toString().orEmpty()
+        try {
+            root.recycle()
+        } catch (_: Exception) {
+        }
+        return pkgName.ifBlank { named }
+    }
+
+    /** X 这类应用经常不发送滚动事件，只能看屏幕上的句子是不是被滑走了。 */
+    private fun noteContent(pkgName: String, now: Long) {
+        if (kindOf(pkgName) == null || now - lastPeekAt < 700) return
+        lastPeekAt = now
+        val text = peek()
+        if (text.length < 40) return
+        if (pkgName != seenPkg) {
+            seenPkg = pkgName
+            seenText = text
+            stableAt = 0L
+            return
+        }
+        if (!shifted(seenText, text)) {
+            if (stableAt == 0L) stableAt = now
+            seenText = text
+            return
+        }
+        val wasStable = stableAt != 0L && now - stableAt > 800
+        seenText = text
+        stableAt = 0L
+        if (wasStable) arm(pkgName)
+    }
+
+    private fun peek(): String {
+        val root = service.rootInActiveWindow ?: return ""
+        val lines = ArrayList<String>(10)
+        fun walk(n: android.view.accessibility.AccessibilityNodeInfo, depth: Int) {
+            if (lines.size >= 10 || depth > 14) return
+            val t = n.text?.toString()?.trim().orEmpty()
+            if (t.length >= 8 && n.isVisibleToUser) lines.add(t)
+            val count = n.childCount
+            for (i in 0 until count) {
+                val c = n.getChild(i) ?: continue
+                walk(c, depth + 1)
+                try {
+                    c.recycle()
+                } catch (_: Exception) {
+                }
+            }
+        }
+        try {
+            walk(root, 0)
+        } catch (_: Exception) {
+        }
+        try {
+            root.recycle()
+        } catch (_: Exception) {
+        }
+        return lines.joinToString("\n")
+    }
+
+    private fun shifted(a: String, b: String): Boolean {
+        val left = a.lines().filter { it.length > 8 }.toSet()
+        val right = b.lines().filter { it.length > 8 }.toSet()
+        if (left.size < 3 || right.size < 3) return false
+        val union = (left + right).size
+        if (union == 0) return false
+        return left.intersect(right).size.toFloat() / union < 0.5f
     }
 
     private fun arm(eventPkg: String) {
@@ -107,7 +188,8 @@ class AutoSwipe(private val service: AccessibilityService) {
         }
         if (event.fromIndex >= 0 && event.toIndex > event.fromIndex) return 1
         if (event.toIndex >= 0 && event.fromIndex > event.toIndex) return -1
-        return 0
+        if (Build.VERSION.SDK_INT >= 28 && event.scrollDeltaY != 0) return if (event.scrollDeltaY > 0) 1 else -1
+        return 1
     }
 
     private fun kindOf(pkgName: String): String? {
