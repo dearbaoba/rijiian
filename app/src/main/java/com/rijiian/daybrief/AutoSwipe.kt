@@ -85,8 +85,8 @@ class AutoSwipe(private val service: AccessibilityService) {
         val dm = service.resources.displayMetrics
         val x = dm.widthPixels * 0.5f
         val h = dm.heightPixels.toFloat()
-        val y0 = h * if (video) 0.76f else 0.70f
-        val y1 = h * if (video) 0.26f else 0.46f
+        val y0 = h * 0.64f
+        val y1 = h * if (video) 0.39f else 0.52f
         val duration = if (video) 260L else 380L
         val path = Path().apply {
             moveTo(x, y0)
