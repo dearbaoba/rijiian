@@ -228,4 +228,8 @@ class Prefs(ctx: Context) {
     var lastUsageScan: Long
         get() = p.getLong("scan", 0L)
         set(v) { p.edit().putLong("scan", v).apply() }
+
+    var autoSwipe: Boolean
+        get() = p.getBoolean("autoswipe", false)
+        set(v) { p.edit().putBoolean("autoswipe", v).apply() }
 }

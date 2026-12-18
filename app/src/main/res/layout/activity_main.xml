@@ -268,6 +268,35 @@
                         android:textColor="@color/muted"
                         android:textSize="13sp" />
 
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="18dp"
+                        android:gravity="center_vertical"
+                        android:orientation="horizontal">
+
+                        <TextView
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:layout_weight="1"
+                            android:text="自动上滑"
+                            android:textColor="@color/fg"
+                            android:textSize="15sp" />
+
+                        <com.google.android.material.materialswitch.MaterialSwitch
+                            android:id="@+id/switch_swipe"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content" />
+                    </LinearLayout>
+
+                    <TextView
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="6dp"
+                        android:text="只在浏览器、短视频和阅读应用里生效。你先向上滑一次，日笺才隔几秒再滑一下。点按、打字、下滑、灭屏或离开该应用就停。通知栏会写明正在替你上滑。更新后如果完全不滑，把无障碍里的日笺关掉再打开。"
+                        android:textColor="@color/muted"
+                        android:textSize="13sp" />
+
                     <TextView
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"

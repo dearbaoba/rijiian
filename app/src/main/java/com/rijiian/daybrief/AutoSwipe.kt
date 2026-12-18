@@ -1,0 +1,170 @@
+package com.rijiian.daybrief
+
+import android.accessibilityservice.AccessibilityService
+import android.accessibilityservice.GestureDescription
+import android.graphics.Path
+import android.os.Build
+import android.os.Handler
+import android.os.Looper
+import android.view.MotionEvent
+import android.view.accessibility.AccessibilityEvent
+import kotlin.random.Random
+
+/** 你先向上滑，才接着滑。点按、下滑、打字或离开当前应用就停。 */
+class AutoSwipe(private val service: AccessibilityService) {
+    private val handler = Handler(Looper.getMainLooper())
+    private var running = false
+    private var video = false
+    private var pkg = ""
+    private var ignoreUntil = 0L
+    private var downX = 0f
+    private var downY = 0f
+    private var downAt = 0L
+    private val next = Runnable { step() }
+
+    fun stop() {
+        if (!running) return
+        running = false
+        handler.removeCallbacks(next)
+        show("自动上滑已停")
+    }
+
+    fun onEvent(event: AccessibilityEvent) {
+        if (!allowed()) {
+            stop()
+            return
+        }
+        val now = System.currentTimeMillis()
+        val eventPkg = event.packageName?.toString().orEmpty()
+        when (event.eventType) {
+            AccessibilityEvent.TYPE_VIEW_SCROLLED -> {
+                if (now < ignoreUntil) return
+                when (direction(event)) {
+                    1 -> if (!running) arm(eventPkg)
+                    -1 -> if (running) stop()
+                }
+            }
+            AccessibilityEvent.TYPE_VIEW_CLICKED,
+            AccessibilityEvent.TYPE_VIEW_LONG_CLICKED,
+            AccessibilityEvent.TYPE_VIEW_TEXT_CHANGED,
+            -> if (running && now >= ignoreUntil) stop()
+            AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED -> if (running && eventPkg.isNotBlank() && eventPkg != pkg && !Apps.isIgnored(eventPkg)) stop()
+        }
+    }
+
+    fun onMotion(event: MotionEvent) {
+        if (!allowed()) {
+            stop()
+            return
+        }
+        val now = System.currentTimeMillis()
+        if (now < ignoreUntil) return
+        when (event.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                if (running) stop()
+                downX = event.x
+                downY = event.y
+                downAt = now
+            }
+            MotionEvent.ACTION_UP -> {
+                if (running) return
+                val dy = downY - event.y
+                val dx = kotlin.math.abs(event.x - downX)
+                val root = service.rootInActiveWindow
+                val current = root?.packageName?.toString().orEmpty()
+                try {
+                    root?.recycle()
+                } catch (_: Exception) {
+                }
+                if (dy > 160 && dy > dx && now - downAt < 900) arm(current)
+            }
+        }
+    }
+
+    private fun arm(eventPkg: String) {
+        val kind = kindOf(eventPkg) ?: return
+        pkg = eventPkg
+        video = kind == "video"
+        if (running) return
+        running = true
+        show("正在替你上滑，点一下就停")
+        schedule()
+    }
+
+    private fun step() {
+        if (!running || !allowed()) {
+            stop()
+            return
+        }
+        val root = service.rootInActiveWindow
+        val nowPkg = root?.packageName?.toString().orEmpty()
+        try {
+            root?.recycle()
+        } catch (_: Exception) {
+        }
+        if (nowPkg != pkg || !swipe()) {
+            stop()
+            return
+        }
+        schedule()
+    }
+
+    private fun schedule() {
+        val delay = if (video) Random.nextLong(2800, 7600) else Random.nextLong(4500, 11000)
+        handler.postDelayed(next, delay)
+    }
+
+    private fun swipe(): Boolean {
+        val dm = service.resources.displayMetrics
+        val x = dm.widthPixels * 0.5f
+        val h = dm.heightPixels.toFloat()
+        val y0 = h * if (video) 0.76f else 0.70f
+        val y1 = h * if (video) 0.26f else 0.46f
+        val duration = if (video) 260L else 380L
+        val path = Path().apply {
+            moveTo(x, y0)
+            lineTo(x, y1)
+        }
+        ignoreUntil = System.currentTimeMillis() + duration + 700
+        val gesture = GestureDescription.Builder()
+            .addStroke(GestureDescription.StrokeDescription(path, 0, duration))
+            .build()
+        return service.dispatchGesture(gesture, null, null)
+    }
+
+    private fun direction(event: AccessibilityEvent): Int {
+        if (Build.VERSION.SDK_INT >= 28) {
+            val dy = event.scrollDeltaY
+            if (dy > 12) return 1
+            if (dy < -12) return -1
+        }
+        if (event.fromIndex >= 0 && event.toIndex > event.fromIndex) return 1
+        if (event.toIndex >= 0 && event.fromIndex > event.toIndex) return -1
+        return 0
+    }
+
+    private fun kindOf(pkgName: String): String? {
+        if (pkgName.isBlank() || Apps.isIgnored(pkgName)) return null
+        val label = Apps.label(service, pkgName)
+        val cat = Apps.category(pkgName, label)
+        if (cat == "video") return "video"
+        if (cat == "browser") return "article"
+        val s = (pkgName + " " + label).lowercase()
+        if (s.contains("zhihu") || s.contains("知乎") || s.contains("weread") || s.contains("阅读") || s.contains("小说")) return "article"
+        return null
+    }
+
+    private fun allowed(): Boolean {
+        val prefs = Prefs(service)
+        return prefs.monitoring && prefs.autoSwipe
+    }
+
+    private fun show(text: String) {
+        try {
+            Notif.ensure(service)
+            val nm = service.getSystemService(android.app.NotificationManager::class.java)
+            nm?.notify(Notif.MONITOR_ID, Notif.monitor(service, text))
+        } catch (_: Exception) {
+        }
+    }
+}

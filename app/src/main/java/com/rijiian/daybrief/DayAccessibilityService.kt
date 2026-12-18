@@ -1,13 +1,30 @@
 package com.rijiian.daybrief
 
 import android.accessibilityservice.AccessibilityService
+import android.accessibilityservice.AccessibilityServiceInfo
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.content.SharedPreferences
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.view.InputDevice
+import android.view.MotionEvent
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 
 class DayAccessibilityService : AccessibilityService() {
     private val handler = Handler(Looper.getMainLooper())
+    private val swipe = AutoSwipe(this)
+    private var screenReceiver: BroadcastReceiver? = null
+    private val prefWatch = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+        if (key == "autoswipe" || key == "monitoring") {
+            val prefs = Prefs(this)
+            if (!prefs.autoSwipe || !prefs.monitoring) swipe.stop()
+        }
+    }
     private var lastPkg = ""
     private var lastTitle = ""
     private var lastWindowAt = 0L
@@ -25,12 +42,55 @@ class DayAccessibilityService : AccessibilityService() {
 
     override fun onServiceConnected() {
         super.onServiceConnected()
+        if (Build.VERSION.SDK_INT >= 34) {
+            val info = serviceInfo
+            info.flags = info.flags or AccessibilityServiceInfo.FLAG_SEND_MOTION_EVENTS
+            info.motionEventSources = InputDevice.SOURCE_TOUCHSCREEN
+            serviceInfo = info
+        }
+        getSharedPreferences("rijiian", MODE_PRIVATE).registerOnSharedPreferenceChangeListener(prefWatch)
+        val filter = IntentFilter(Intent.ACTION_SCREEN_OFF)
+        val rx = object : BroadcastReceiver() {
+            override fun onReceive(context: Context?, intent: Intent?) {
+                swipe.stop()
+            }
+        }
+        screenReceiver = rx
+        if (Build.VERSION.SDK_INT >= 33) {
+            registerReceiver(rx, filter, RECEIVER_NOT_EXPORTED)
+        } else {
+            @Suppress("DEPRECATION")
+            registerReceiver(rx, filter)
+        }
+    }
+
+    override fun onDestroy() {
+        swipe.stop()
+        screenReceiver?.let {
+            try {
+                unregisterReceiver(it)
+            } catch (_: Exception) {
+            }
+        }
+        try {
+            getSharedPreferences("rijiian", MODE_PRIVATE).unregisterOnSharedPreferenceChangeListener(prefWatch)
+        } catch (_: Exception) {
+        }
+        super.onDestroy()
+    }
+
+    override fun onMotionEvent(event: MotionEvent) {
+        swipe.onMotion(event)
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         try {
             if (event == null) return
-            if (!Prefs(this).monitoring) return
+            if (!Prefs(this).monitoring) {
+                swipe.stop()
+                return
+            }
+            swipe.onEvent(event)
             when (event.eventType) {
                 AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED -> onWindow(event)
                 AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED -> {
@@ -47,7 +107,9 @@ class DayAccessibilityService : AccessibilityService() {
         }
     }
 
-    override fun onInterrupt() = Unit
+    override fun onInterrupt() {
+        swipe.stop()
+    }
 
     private fun onWindow(event: AccessibilityEvent) {
         val pkg = event.packageName?.toString() ?: return

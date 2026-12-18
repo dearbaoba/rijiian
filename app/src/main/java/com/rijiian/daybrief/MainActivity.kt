@@ -21,6 +21,7 @@ import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import com.google.android.material.button.MaterialButton
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
+import com.google.android.material.materialswitch.MaterialSwitch
 
 class MainActivity : AppCompatActivity() {
     private val prefs by lazy { Prefs(this) }
@@ -273,6 +274,10 @@ class MainActivity : AppCompatActivity() {
         findViewById<TextView>(R.id.perm_play).text = mark("通知使用权", Perms.hasListener(this), "正在播放的歌名和视频名")
         findViewById<TextView>(R.id.perm_notif).text = mark("通知", Perms.hasNotif(this), "显示正在记录")
         findViewById<TextView>(R.id.perm_bat).text = mark("电池不限制", Perms.ignoringBattery(this), "避免记录被中途杀掉")
+        val sw = findViewById<MaterialSwitch>(R.id.switch_swipe)
+        sw.setOnCheckedChangeListener(null)
+        sw.isChecked = prefs.autoSwipe
+        sw.setOnCheckedChangeListener { _, checked -> prefs.autoSwipe = checked }
     }
 
     private fun mark(name: String, ok: Boolean, why: String): String {
