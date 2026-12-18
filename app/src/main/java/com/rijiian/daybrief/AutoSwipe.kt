@@ -6,7 +6,6 @@ import android.graphics.Path
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
-import android.view.MotionEvent
 import android.view.accessibility.AccessibilityEvent
 import kotlin.random.Random
 
@@ -17,9 +16,6 @@ class AutoSwipe(private val service: AccessibilityService) {
     private var video = false
     private var pkg = ""
     private var ignoreUntil = 0L
-    private var downX = 0f
-    private var downY = 0f
-    private var downAt = 0L
     private val next = Runnable { step() }
 
     fun stop() {
@@ -49,35 +45,6 @@ class AutoSwipe(private val service: AccessibilityService) {
             AccessibilityEvent.TYPE_VIEW_TEXT_CHANGED,
             -> if (running && now >= ignoreUntil) stop()
             AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED -> if (running && eventPkg.isNotBlank() && eventPkg != pkg && !Apps.isIgnored(eventPkg)) stop()
-        }
-    }
-
-    fun onMotion(event: MotionEvent) {
-        if (!allowed()) {
-            stop()
-            return
-        }
-        val now = System.currentTimeMillis()
-        if (now < ignoreUntil) return
-        when (event.actionMasked) {
-            MotionEvent.ACTION_DOWN -> {
-                if (running) stop()
-                downX = event.x
-                downY = event.y
-                downAt = now
-            }
-            MotionEvent.ACTION_UP -> {
-                if (running) return
-                val dy = downY - event.y
-                val dx = kotlin.math.abs(event.x - downX)
-                val root = service.rootInActiveWindow
-                val current = root?.packageName?.toString().orEmpty()
-                try {
-                    root?.recycle()
-                } catch (_: Exception) {
-                }
-                if (dy > 160 && dy > dx && now - downAt < 900) arm(current)
-            }
         }
     }
 

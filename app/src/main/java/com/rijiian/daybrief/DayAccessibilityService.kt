@@ -10,8 +10,6 @@ import android.content.SharedPreferences
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
-import android.view.InputDevice
-import android.view.MotionEvent
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 
@@ -44,8 +42,8 @@ class DayAccessibilityService : AccessibilityService() {
         super.onServiceConnected()
         if (Build.VERSION.SDK_INT >= 34) {
             val info = serviceInfo
-            info.flags = info.flags or AccessibilityServiceInfo.FLAG_SEND_MOTION_EVENTS
-            info.motionEventSources = InputDevice.SOURCE_TOUCHSCREEN
+            info.flags = info.flags and AccessibilityServiceInfo.FLAG_SEND_MOTION_EVENTS.inv()
+            info.motionEventSources = 0
             serviceInfo = info
         }
         getSharedPreferences("rijiian", MODE_PRIVATE).registerOnSharedPreferenceChangeListener(prefWatch)
@@ -77,10 +75,6 @@ class DayAccessibilityService : AccessibilityService() {
         } catch (_: Exception) {
         }
         super.onDestroy()
-    }
-
-    override fun onMotionEvent(event: MotionEvent) {
-        swipe.onMotion(event)
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
