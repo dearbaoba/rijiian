@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<menu xmlns:android="http://schemas.android.com/apk/res/android">
+    <item android:id="@+id/nav_today" android:icon="@drawable/ic_nav_today" android:title="今日" />
+    <item android:id="@+id/nav_brief" android:icon="@drawable/ic_nav_brief" android:title="简报" />
+    <item android:id="@+id/nav_log" android:icon="@drawable/ic_nav_log" android:title="轨迹" />
+    <item android:id="@+id/nav_set" android:icon="@drawable/ic_nav_set" android:title="设置" />
+</menu>

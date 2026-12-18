@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="ink">#141210</color>
+    <color name="surface">#1E1B17</color>
+    <color name="surface2">#2A251F</color>
+    <color name="fg">#F6F1EA</color>
+    <color name="muted">#A3988C</color>
+    <color name="line">#3C342C</color>
+    <color name="cinnabar">#C3362B</color>
+    <color name="on">#FFF8F4</color>
+</resources>

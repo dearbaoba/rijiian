@@ -1,0 +1,198 @@
+package com.rijiian.daybrief
+
+import android.content.Context
+import android.content.pm.PackageManager
+import java.util.Calendar
+import java.util.Locale
+
+data class Ev(
+    val ts: Long,
+    val kind: String,
+    val pkg: String,
+    val label: String,
+    val title: String,
+    val detail: String,
+)
+
+object Times {
+    fun startOfDay(ts: Long = System.currentTimeMillis()): Long {
+        val c = Calendar.getInstance()
+        c.timeInMillis = ts
+        c.set(Calendar.HOUR_OF_DAY, 0)
+        c.set(Calendar.MINUTE, 0)
+        c.set(Calendar.SECOND, 0)
+        c.set(Calendar.MILLISECOND, 0)
+        return c.timeInMillis
+    }
+
+    fun dayKey(ts: Long = System.currentTimeMillis()): String {
+        val c = Calendar.getInstance()
+        c.timeInMillis = ts
+        return String.format(
+            Locale.CHINA,
+            "%04d-%02d-%02d",
+            c.get(Calendar.YEAR),
+            c.get(Calendar.MONTH) + 1,
+            c.get(Calendar.DAY_OF_MONTH),
+        )
+    }
+
+    fun dateLabel(ts: Long): String {
+        val c = Calendar.getInstance()
+        c.timeInMillis = ts
+        val week = arrayOf("日", "一", "二", "三", "四", "五", "六")[c.get(Calendar.DAY_OF_WEEK) - 1]
+        return "${c.get(Calendar.MONTH) + 1}月${c.get(Calendar.DAY_OF_MONTH)}日 周$week"
+    }
+
+    fun prettyDay(day: String): String {
+        val p = day.split("-")
+        if (p.size != 3) return day
+        return "${p[1].toInt()}月${p[2].toInt()}日"
+    }
+
+    fun hm(ts: Long): String {
+        val c = Calendar.getInstance()
+        c.timeInMillis = ts
+        return String.format(Locale.CHINA, "%d:%02d", c.get(Calendar.HOUR_OF_DAY), c.get(Calendar.MINUTE))
+    }
+
+    fun hour(ts: Long): Int {
+        val c = Calendar.getInstance()
+        c.timeInMillis = ts
+        return c.get(Calendar.HOUR_OF_DAY)
+    }
+
+    fun durText(min: Int): String {
+        if (min <= 0) return "不到1分钟"
+        if (min < 60) return "${min}分钟"
+        val h = min / 60
+        val m = min % 60
+        return if (m == 0) "${h}小时" else "${h}小时${m}分钟"
+    }
+
+    fun clock(h: Int, m: Int): String = String.format(Locale.CHINA, "%02d:%02d", h, m)
+}
+
+object Redact {
+    private val email = Regex("[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}")
+    private val longNum = Regex("\\d[\\d -]{10,}\\d")
+    private val secret = Regex("密码|口令|passwd|password|验证码|校验码|银行卡|cvv|pin码", RegexOption.IGNORE_CASE)
+
+    fun sensitive(password: Boolean, hint: String): Boolean {
+        if (password) return true
+        return secret.containsMatchIn(hint)
+    }
+
+    fun clean(raw: String): String {
+        var s = raw.replace(Regex("\\s+"), " ").trim()
+        s = email.replace(s, "邮箱")
+        s = longNum.replace(s, "****")
+        return clip(s, 40)
+    }
+
+    fun clip(s: String, n: Int): String = if (s.length <= n) s else s.take(n) + "…"
+}
+
+object Apps {
+    private val known = mapOf(
+        "com.tencent.mm" to "微信",
+        "com.tencent.mobileqq" to "QQ",
+        "com.ss.android.ugc.aweme" to "抖音",
+        "com.smile.gifmaker" to "快手",
+        "com.taobao.taobao" to "淘宝",
+        "com.xunmeng.pinduoduo" to "拼多多",
+        "com.eg.android.AlipayGphone" to "支付宝",
+        "com.android.chrome" to "浏览器",
+        "com.tencent.mtt" to "QQ浏览器",
+        "com.baidu.searchbox" to "百度",
+        "com.autonavi.minimap" to "高德地图",
+        "com.baidu.BaiduMap" to "百度地图",
+        "com.sankuai.meituan" to "美团",
+        "com.sdu.didi.psnger" to "滴滴",
+        "com.xingin.xhs" to "小红书",
+        "com.sina.weibo" to "微博",
+        "com.alibaba.android.rimet" to "钉钉",
+        "com.tencent.wework" to "企业微信",
+        "com.netease.cloudmusic" to "网易云音乐",
+        "com.tencent.qqmusic" to "QQ音乐",
+        "tv.danmaku.bili" to "哔哩哔哩",
+        "com.ss.android.article.news" to "今日头条",
+        "com.kingsoft.moffice_pro" to "WPS",
+        "cn.wps.moffice_eng" to "WPS",
+        "com.huawei.browser" to "浏览器",
+        "com.android.mms" to "短信",
+        "com.android.camera" to "相机",
+        "com.huawei.camera" to "相机",
+    )
+
+    private val labels = HashMap<String, String>()
+
+    fun isIgnored(pkg: String): Boolean {
+        if (pkg.isBlank() || pkg == "com.rijiian.daybrief") return true
+        if (pkg == "android" || pkg == "com.android.systemui") return true
+        val p = pkg.lowercase(Locale.ROOT)
+        if (p.contains("inputmethod") || p.contains(".ime") || p.endsWith(".keyboard")) return true
+        if (p.contains("launcher") || p.endsWith(".home") || p == "com.miui.home" || p.contains("quickstep")) return true
+        return false
+    }
+
+    fun label(ctx: Context, pkg: String): String {
+        if (pkg.isBlank()) return ""
+        labels[pkg]?.let { return it }
+        known[pkg]?.let {
+            labels[pkg] = it
+            return it
+        }
+        val name = try {
+            val pm = ctx.packageManager
+            val info = pm.getApplicationInfo(pkg, 0)
+            pm.getApplicationLabel(info)?.toString()?.takeIf { it.isNotBlank() }
+        } catch (_: PackageManager.NameNotFoundException) {
+            null
+        } catch (_: Exception) {
+            null
+        } ?: pkg.substringAfterLast('.')
+        labels[pkg] = name
+        return name
+    }
+
+    fun category(pkg: String, label: String): String {
+        val s = (pkg + " " + label).lowercase(Locale.ROOT)
+        return when {
+            s.contains("mms") || s.contains("短信") || s.contains("mm") && s.contains("tencent") -> "chat"
+            label in setOf("微信", "QQ", "企业微信", "钉钉", "短信", "微博") -> "chat"
+            label in setOf("抖音", "快手", "哔哩哔哩", "小红书", "今日头条") -> "video"
+            label.contains("地图") || s.contains("map") || label == "滴滴" -> "map"
+            label in setOf("淘宝", "拼多多", "美团", "支付宝") -> "shop"
+            label in setOf("WPS", "钉钉") || s.contains("office") || s.contains("docs") -> "work"
+            label.contains("浏览器") || s.contains("chrome") || s.contains("browser") -> "browser"
+            label.contains("音乐") || s.contains("music") -> "music"
+            label.contains("相机") || label.contains("相册") || s.contains("gallery") || s.contains("photo") -> "photo"
+            else -> "other"
+        }
+    }
+}
+
+class Prefs(ctx: Context) {
+    private val p = ctx.applicationContext.getSharedPreferences("rijiian", Context.MODE_PRIVATE)
+
+    var monitoring: Boolean
+        get() = p.getBoolean("monitoring", false)
+        set(v) { p.edit().putBoolean("monitoring", v).apply() }
+
+    var introDone: Boolean
+        get() = p.getBoolean("intro", false)
+        set(v) { p.edit().putBoolean("intro", v).apply() }
+
+    var hour: Int
+        get() = p.getInt("hour", 21)
+        set(v) { p.edit().putInt("hour", v).apply() }
+
+    var minute: Int
+        get() = p.getInt("minute", 30)
+        set(v) { p.edit().putInt("minute", v).apply() }
+
+    var lastUsageScan: Long
+        get() = p.getLong("scan", 0L)
+        set(v) { p.edit().putLong("scan", v).apply() }
+}
