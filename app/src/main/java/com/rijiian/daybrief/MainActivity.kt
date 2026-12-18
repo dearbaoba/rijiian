@@ -28,6 +28,7 @@ class MainActivity : AppCompatActivity() {
     private val prefs by lazy { Prefs(this) }
     private var selectedDay: String? = null
     private var currentBody: String = ""
+    private var traceText: String = ""
     private val briefAdapter = BriefAdapter()
     private val logAdapter = LogAdapter()
     private val tick = Runnable {
@@ -227,6 +228,7 @@ class MainActivity : AppCompatActivity() {
         if (selectedDay == null || rows.none { it.day == selectedDay }) selectedDay = rows.first().day
         val shown = rows.first { it.day == selectedDay }
         showBody(shown.body)
+        showTrace()
         briefAdapter.selected = selectedDay
         briefAdapter.items = rows
         briefAdapter.notifyDataSetChanged()
@@ -235,6 +237,27 @@ class MainActivity : AppCompatActivity() {
     private fun showBody(text: String) {
         currentBody = text
         findViewById<TextView>(R.id.brief_body).text = text
+    }
+
+    private fun pushStep(block: String) {
+        val title = block.lineSequence().firstOrNull { it.isNotBlank() }.orEmpty()
+        traceText = if (traceText.isBlank()) block else "$traceText\n\n$block"
+        findViewById<TextView>(R.id.brief_step).apply {
+            visibility = View.VISIBLE
+            text = if (title.startsWith("第") || title.startsWith("没有")) title else "正在处理"
+        }
+        showTrace()
+    }
+
+    private fun showTrace() {
+        val trace = findViewById<TextView>(R.id.brief_trace)
+        if (traceText.isBlank()) {
+            trace.visibility = View.GONE
+            trace.text = ""
+        } else {
+            trace.visibility = View.VISIBLE
+            trace.text = traceText
+        }
     }
 
     private fun bindLog(events: List<Ev>) {
@@ -333,17 +356,20 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun generate(day: String) {
-        val remote = prefs.grokKey.isNotBlank()
-        toast(if (remote) "正在交给 Grok 写 ${Times.prettyDay(day)}" else "正在整理 ${Times.prettyDay(day)}")
+        findViewById<com.google.android.material.bottomnavigation.BottomNavigationView>(R.id.nav).selectedItemId = R.id.nav_brief
+        traceText = ""
+        pushStep("第 1 步 · 开始\n准备生成 ${Times.prettyDay(day)}。")
         Thread {
-            val made = Briefings.generate(this, day)
+            val made = Briefings.generate(this, day) { block ->
+                runOnUiThread {
+                    if (!isDestroyed) pushStep(block)
+                }
+            }
             runOnUiThread {
                 if (isDestroyed) return@runOnUiThread
                 selectedDay = day
                 showBody(made.composed.body)
-                findViewById<com.google.android.material.bottomnavigation.BottomNavigationView>(R.id.nav).selectedItemId = R.id.nav_brief
                 reload()
-                if (!made.note.isNullOrBlank()) toast(made.note)
             }
         }.start()
     }
