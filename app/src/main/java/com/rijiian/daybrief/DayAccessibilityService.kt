@@ -196,8 +196,13 @@ class DayAccessibilityService : AccessibilityService() {
             }
         }
         walk(root, 0)
-        val picked = if (chat) lines.takeLast(3) else lines.sortedByDescending { it.length }.take(2)
-        return Redact.passage(picked.distinct().joinToString("。"), 150)
+        val picked = if (chat) {
+            lines.takeLast(6).sortedByDescending { lineScore(it) }.take(2)
+        } else {
+            lines.sortedByDescending { lineScore(it) }.take(2)
+        }
+        if (picked.isEmpty() || lineScore(picked.first()) < 8) return ""
+        return Redact.passage(picked.distinct().joinToString("。"), 160)
     }
 
     private fun keepLine(t: String): Boolean {
@@ -205,7 +210,18 @@ class DayAccessibilityService : AccessibilityService() {
         if (t in chrome) return false
         if (t.matches(Regex("\\d{1,2}:\\d{2}"))) return false
         if (t.count { it.isDigit() } > t.length * 0.6) return false
+        val han = t.count { it.code in 0x4E00..0x9FFF }
+        if (han < 2) return false
+        if (Regex("点赞|评论|转发|广告|跳过|开通会员|立即下载|获赞|播放量|全屏").containsMatchIn(t) && t.length < 16) return false
         return !Redact.sensitive(false, t)
+    }
+
+    private fun lineScore(t: String): Int {
+        var n = t.count { it.code in 0x4E00..0x9FFF }.coerceAtMost(24)
+        if (t.any { it in "，。？！；" }) n += 8
+        if (t.length in 10..42) n += 4
+        if (Regex("今天|明天|晚上|回家|吃饭|记得|可以").containsMatchIn(t)) n += 6
+        return n
     }
 
     private fun digest(event: AccessibilityEvent): String {

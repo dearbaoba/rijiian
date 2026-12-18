@@ -42,47 +42,42 @@ object BriefingEngine {
     fun compose(events: List<Ev>, now: Long): Composed {
         val sessions = sessions(events, now)
         val st = statsOf(sessions, events)
-        val memorable = sessions.filter { score(it) > 0 }.sortedByDescending { score(it) }.take(6).sortedBy { it.start }
+        val picked = choose(sessions)
         val date = Times.dateLabel(now)
-        if (memorable.isEmpty()) {
+        if (picked.isEmpty()) {
             val names = sessions.map { it.label }.filter { it.isNotBlank() }.distinct().take(6)
-            val seen = if (names.isEmpty()) "今天几乎没有记下使用。" else "今天只记下打开过${names.joinToString("、")}。"
+            val seen = if (names.isEmpty()) "今天几乎没有记下使用。" else "今天只记下打开过${names.joinToString("、")}，屏幕上没有留下像生活的句子。"
             val body = """
                 日笺 · $date
 
                 $seen
-                $seen
-                文章、聊天、输入和正在播放的内容，要打开「无障碍」才会出现在屏幕文字里。歌名和视频名还要在系统里允许日笺读取通知。听得见但屏幕上没有字的声音，记不下来。
+                文章、聊天、输入和字幕，要打开「无障碍」才会出现。歌名和视频名还要允许读取通知。听得见但屏幕上没有字的声音，记不下来。
 
                 —— 只保存在这台手机上
             """.trimIndent()
-            return Composed(st.screenMin, "今天还没有页面记录", body)
+            return Composed(st.screenMin, "今天还没有可写的内容", body)
         }
 
         val grouped = linkedMapOf<Int, MutableList<Session>>()
-        for (s in memorable) grouped.getOrPut(periodKey(s.start)) { mutableListOf() }.add(s)
+        for (s in picked) grouped.getOrPut(periodKey(s.start)) { mutableListOf() }.add(s)
         val diary = buildString {
             for ((key, list) in grouped.toSortedMap()) {
-                val lines = list.mapNotNull { moment(it) }
+                val lines = list.mapNotNull { scene(it) }
                 if (lines.isEmpty()) continue
                 if (isNotEmpty()) append("\n\n")
                 append(periodName(key))
-                append("。")
+                append("\n")
                 append(lines.joinToString(""))
             }
         }
-        val marks = highlights(memorable)
+        val closer = spine(picked)
         val body = buildString {
             append("日笺 · $date\n\n")
-            append("今天实际留下的，是这些。\n\n")
             append(diary)
-            if (marks.isNotBlank()) {
-                append("\n\n值得记住\n")
-                append(marks)
-            }
+            if (closer.isNotBlank()) append("\n\n$closer")
             append("\n\n—— 只保存在这台手机上")
         }
-        val headline = marks.lineSequence().firstOrNull()?.take(28)?.ifBlank { null } ?: "今天的日笺"
+        val headline = closer.ifBlank { diary.lineSequence().firstOrNull { it.length in 2..24 }.orEmpty() }.take(28).ifBlank { "今天的日笺" }
         return Composed(st.screenMin, headline, body)
     }
 
@@ -190,50 +185,132 @@ object BriefingEngine {
         return if (s.length <= 72) s else s.take(72) + "…"
     }
 
-    private fun score(s: Session): Int {
-        var n = s.reads.size * 10 + s.written.size * 9 + s.playing.size * 8 + s.searches.size * 6
-        n += s.titles.size * 2
-        if (s.typed >= 8) n += 2
+    private val noise = Regex("点赞|评论|转发|分享|广告|跳过|开通会员|立即下载|关注|推荐|直播|商城|首页|精选|私信|粉丝|获赞|播放量|全屏|暂停|下一首|上一首|正在播放|来自专辑|每日推荐")
+
+    private fun substance(raw: String): Int {
+        val s = raw.trim()
+        if (s.length !in 4..90) return 0
+        if (s in boringTitle || s in boringClick) return 0
+        val han = s.count { it.code in 0x4E00..0x9FFF }
+        if (han < 2) return 0
+        var n = han.coerceAtMost(22)
+        if (s.any { it in "，。？！；" }) n += 8
+        if (s.length in 12..46) n += 5
+        if (s.length > 64) n -= 4
+        if (Regex("今天|明天|今晚|周末|回家|吃饭|记得|想|可以|不要|已经|回来|出发|开会|孩子|爸|妈|下班").containsMatchIn(s)) n += 8
+        if (s.count { it.isDigit() } > s.length / 2) n -= 8
+        if (noise.containsMatchIn(s)) n -= 7
         return n
     }
 
-    private fun moment(s: Session): String? {
-        val bits = mutableListOf<String>()
-        val play = s.playing.firstOrNull()
-        val read = s.reads.firstOrNull()
-        val wrote = s.written.firstOrNull()
-        val search = s.searches.take(2)
-        if (play != null) bits += "在听「$play」"
-        if (read != null) {
-            val verb = when (s.cat) {
-                "chat" -> "聊天里是"
-                "video" -> "画面上是"
-                "browser" -> "读到"
-                "music" -> "播放页上是"
-                else -> "屏幕上是"
-            }
-            bits += "${s.label}$verb「$read」"
-        } else if (play == null && s.titles.isNotEmpty()) {
-            bits += "在${s.label}看到「${s.titles.first()}」"
-        }
-        if (search.isNotEmpty()) bits += "还搜了「${search.joinToString("」「")}」"
-        if (wrote != null) bits += "自己写下「$wrote」"
-        else if (s.typed >= 8 && read == null) bits += "在${s.label}写过一段，正文当时没留下"
-        if (bits.isEmpty()) return null
-        return bits.joinToString("，") + "。"
+    private fun fragments(raw: String): List<String> {
+        return raw.split('。', '！', '？', '\n', '；')
+            .map { it.trim().trim('「', '」', ' ', '，') }
+            .filter { it.length in 4..80 }
     }
 
-    private fun highlights(sessions: List<Session>): String {
-        val bits = mutableListOf<String>()
-        for (s in sessions) {
-            s.written.firstOrNull()?.let { bits += "写下「$it」" }
-            s.reads.firstOrNull()?.let { bits += "「$it」" }
-            s.playing.firstOrNull()?.let { bits += "听了「$it」" }
-            s.searches.firstOrNull()?.let { bits += "找过「$it」" }
-            if (bits.size >= 4) break
+    private fun bestOf(texts: Collection<String>): String? {
+        return texts.flatMap { fragments(it) }
+            .map { it to substance(it) }
+            .filter { it.second >= 8 }
+            .maxByOrNull { it.second }
+            ?.first
+    }
+
+    private fun anchor(s: Session): String {
+        return bestOf(s.written)
+            ?: bestOf(s.reads)
+            ?: s.playing.firstOrNull { substance(it) >= 4 || (it.length >= 2 && !noise.containsMatchIn(it)) }.orEmpty()
+                .ifBlank { s.searches.firstOrNull { substance(it) >= 6 }.orEmpty() }
+    }
+
+    private fun worth(s: Session): Int {
+        val wrote = bestOf(s.written)?.let { substance(it) + 8 } ?: 0
+        val read = bestOf(s.reads)?.let { substance(it) } ?: 0
+        val search = s.searches.maxOfOrNull { substance(it) + 2 } ?: 0
+        val play = s.playing.firstOrNull()?.let { p ->
+            if (p.length < 2 || noise.containsMatchIn(p)) 0 else 8
+        } ?: 0
+        return maxOf(wrote, read, search, play)
+    }
+
+    private fun similar(a: String, b: String): Boolean {
+        if (a.isBlank() || b.isBlank()) return false
+        if (a == b || a.contains(b) || b.contains(a)) return true
+        val x = a.take(8)
+        val y = b.take(8)
+        return x.length >= 6 && (b.contains(x) || a.contains(y))
+    }
+
+    private fun choose(sessions: List<Session>): List<Session> {
+        val ranked = sessions.map { it to worth(it) }.filter { it.second >= 10 }.sortedByDescending { it.second }
+        val picked = mutableListOf<Session>()
+        val apps = HashMap<String, Int>()
+        for ((s, w) in ranked) {
+            if (picked.size >= 4) break
+            if (scene(s) == null) continue
+            val quote = anchor(s)
+            if (quote.isNotBlank() && picked.any { similar(anchor(it), quote) }) continue
+            val n = apps[s.label] ?: 0
+            if (n >= 2 && w < 24) continue
+            picked += s
+            apps[s.label] = n + 1
         }
-        if (bits.isEmpty()) return ""
-        return "今天比较清楚的是：" + bits.take(4).joinToString("，") + "。"
+        return picked.sortedBy { it.start }
+    }
+
+    private fun scene(s: Session): String? {
+        val read = bestOf(s.reads)
+        val wrote = bestOf(s.written)
+        val play = s.playing.firstOrNull { it.length >= 2 && !noise.containsMatchIn(it) }
+        val query = s.searches.firstOrNull { substance(it) >= 6 }
+        val wroteInRead = wrote != null && read != null && (read.contains(wrote) || wrote.contains(read))
+        return when (s.cat) {
+            "chat" -> when {
+                wrote != null && read != null && !wroteInRead -> "在${s.label}里看到「$read」。回了一句「$wrote」。"
+                wrote != null -> "在${s.label}里写下「$wrote」。"
+                read != null -> "在${s.label}里留着一句：「$read」。"
+                else -> null
+            }
+            "video" -> when {
+                play != null && read != null && !similar(play, read) -> "看「$play」，画面里写着「$read」。"
+                play != null -> "看了「$play」。"
+                read != null -> "画面上留着一句：「$read」。"
+                else -> null
+            }
+            "music" -> play?.let { "听着「$it」。" }
+            "browser" -> read?.let { "读到一句：「$it」。" }
+            "map" -> read?.let { "路上记着：「$it」。" }
+            "shop" -> when {
+                query != null && read != null -> "在找「$query」，页面上是「$read」。"
+                query != null -> "在找「$query」。"
+                read != null -> "${s.label}上写着「$read」。"
+                else -> null
+            }
+            else -> when {
+                wrote != null -> "写下：「$wrote」。"
+                query != null && read != null -> "搜「$query」的时候，看到「$read」。"
+                query != null -> "在找「$query」。"
+                play != null && read != null && !similar(play, read) -> "听着「$play」，旁边写着「$read」。"
+                play != null -> "在听「$play」。"
+                read != null -> "留着一句：「$read」。"
+                else -> null
+            }
+        }
+    }
+
+    private fun spine(sessions: List<Session>): String {
+        val wrote = sessions.mapNotNull { bestOf(it.written) }.maxByOrNull { substance(it) }
+        val other = sessions.mapNotNull { s ->
+            (bestOf(s.reads) ?: s.playing.firstOrNull { !noise.containsMatchIn(it) })
+                ?.takeIf { substance(it) >= 8 && it != wrote && (wrote == null || !similar(it, wrote)) }
+        }.maxByOrNull { substance(it) }
+        return when {
+            wrote != null && other != null -> "如果只留一句，会是「$wrote」。旁边还晃着「$other」。"
+            wrote != null -> "如果只留一句，会是「$wrote」。"
+            other != null -> "这一天最清楚的，是「$other」。"
+            else -> ""
+        }
     }
 
     private fun periodKey(ts: Long): Int {
