@@ -70,6 +70,7 @@ class MainActivity : AppCompatActivity() {
         findViewById<View>(R.id.btn_toggle).setOnClickListener { toggle() }
         findViewById<View>(R.id.btn_usage).setOnClickListener { open(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS)) }
         findViewById<View>(R.id.btn_a11y).setOnClickListener { open(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
+        findViewById<View>(R.id.btn_play).setOnClickListener { open(Intent("android.settings.ACTION_NOTIFICATION_LISTENER_SETTINGS")) }
         findViewById<View>(R.id.btn_notif).setOnClickListener { askNotif() }
         findViewById<View>(R.id.btn_bat).setOnClickListener { askBattery() }
         findViewById<View>(R.id.btn_details).setOnClickListener {
@@ -87,7 +88,7 @@ class MainActivity : AppCompatActivity() {
         }
         findViewById<TextView>(R.id.version_label).text = "日笺 $ver · 没有网络权限，记录只在这台手机上"
         findViewById<TextView>(R.id.settings_note).text =
-            "只开「使用情况访问」也能写出时长简报。再开「无障碍」，简报里才会有页面标题、点击和搜索。\n\n" +
+            "无障碍用来读屏幕上的文章、聊天、输入和字幕。通知使用权用来知道正在放什么歌、什么视频。听得见但屏幕上没有字的声音，记不下来。\n\n" +
                 "如果无障碍里点不开日笺：系统设置 → 应用 → 日笺 → 右上角 ⋮ → 允许受限制的设置，然后再回来打开。\n\n" +
                 "华为、小米、OPPO 还会在电池里把后台杀掉。请到应用信息里把日笺设成不限制或允许后台活动，否则过几天就停了。"
         showPage(R.id.nav_today)
@@ -229,7 +230,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun bindLog(events: List<Ev>) {
         val rows = events.asReversed().filter { e ->
-            e.kind in setOf("fg", "window", "click", "search", "type", "unlock", "screen_on", "screen_off") &&
+            e.kind in setOf("fg", "window", "click", "search", "type", "read", "media", "unlock", "screen_on", "screen_off") &&
                 (e.pkg.isBlank() || !Apps.isIgnored(e.pkg) || e.kind == "fg")
         }.take(300).map { e ->
             val title = when (e.kind) {
@@ -243,7 +244,9 @@ class MainActivity : AppCompatActivity() {
                 "window" -> if (e.title.isNotBlank()) "看到「${e.title}」" else "界面有变化"
                 "click" -> "点击「${e.detail}」"
                 "search" -> "搜索「${e.detail}」"
-                "type" -> "输入了文字"
+                "read" -> "屏幕上：「${e.detail}」"
+                "media" -> "在播放「${e.detail}」"
+                "type" -> if (e.detail.toIntOrNull() != null) "输入了文字" else "写下「${e.detail}」"
                 "unlock" -> "解开了锁屏"
                 "screen_on" -> "屏幕亮起"
                 "screen_off" -> "屏幕熄灭"
@@ -266,7 +269,8 @@ class MainActivity : AppCompatActivity() {
             "还没开始。权限没开齐也能先记一部分，但简报会缺时长或页面。"
         }
         findViewById<TextView>(R.id.perm_usage).text = mark("使用情况访问", Perms.hasUsage(this), "每个应用用了多久")
-        findViewById<TextView>(R.id.perm_a11y).text = mark("无障碍", Perms.hasA11y(this), "页面标题、点击、搜索")
+        findViewById<TextView>(R.id.perm_a11y).text = mark("无障碍", Perms.hasA11y(this), "屏幕上的文章、聊天、输入、字幕")
+        findViewById<TextView>(R.id.perm_play).text = mark("通知使用权", Perms.hasListener(this), "正在播放的歌名和视频名")
         findViewById<TextView>(R.id.perm_notif).text = mark("通知", Perms.hasNotif(this), "显示正在记录")
         findViewById<TextView>(R.id.perm_bat).text = mark("电池不限制", Perms.ignoringBattery(this), "避免记录被中途杀掉")
     }

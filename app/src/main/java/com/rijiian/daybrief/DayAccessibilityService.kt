@@ -12,9 +12,16 @@ class DayAccessibilityService : AccessibilityService() {
     private var lastTitle = ""
     private var lastWindowAt = 0L
     private var lastClickAt = 0L
-    private val typeCount = HashMap<String, Int>()
+    private var lastSampleAt = 0L
+    private var lastSamplePkg = ""
+    private var lastPassage = ""
+    private val typeText = HashMap<String, String>()
     private val typeFlush = HashMap<String, Runnable>()
     private var searchTask: Runnable? = null
+    private val chrome = setOf(
+        "首页", "发现", "推荐", "消息", "我的", "关注", "朋友", "取消", "确定", "返回", "分享",
+        "评论", "点赞", "搜索", "更多", "设置", "允许", "拒绝", "发送", "拍摄", "直播", "商城", "精选", "主页", "Home",
+    )
 
     override fun onServiceConnected() {
         super.onServiceConnected()
@@ -26,6 +33,13 @@ class DayAccessibilityService : AccessibilityService() {
             if (!Prefs(this).monitoring) return
             when (event.eventType) {
                 AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED -> onWindow(event)
+                AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED -> {
+                    val pkg = event.packageName?.toString() ?: return
+                    if (Apps.isIgnored(pkg)) return
+                    val now = System.currentTimeMillis()
+                    if (pkg == lastSamplePkg && now - lastSampleAt < 18_000) return
+                    sample(pkg)
+                }
                 AccessibilityEvent.TYPE_VIEW_CLICKED -> onClick(event)
                 AccessibilityEvent.TYPE_VIEW_TEXT_CHANGED -> onText(event)
             }
@@ -54,6 +68,7 @@ class DayAccessibilityService : AccessibilityService() {
         if (title.isNotBlank()) lastTitle = title
         lastWindowAt = now
         Store.insertAsync(Ev(now, kind, pkg, label, title, ""))
+        sample(pkg)
     }
 
     private fun onClick(event: AccessibilityEvent) {
@@ -93,24 +108,25 @@ class DayAccessibilityService : AccessibilityService() {
             hint.contains("search", true) ||
             id.contains("search", true) ||
             (event.className?.toString()?.contains("Search", true) == true)
-        if (searchy && typed.length in 2..60 && !Redact.sensitive(false, typed)) {
+        if (searchy && typed.length in 2..80 && !Redact.sensitive(false, typed)) {
             noteSearch(pkg, Apps.label(this, pkg), typed)
-        } else if (typed.isNotEmpty()) {
-            noteType(pkg, Apps.label(this, pkg))
+        } else if (typed.length >= 2) {
+            noteType(pkg, Apps.label(this, pkg), typed)
         }
     }
 
-    private fun noteType(pkg: String, label: String) {
-        typeCount[pkg] = (typeCount[pkg] ?: 0) + 1
+    private fun noteType(pkg: String, label: String, text: String) {
+        val cleaned = Redact.passage(text, 80)
+        if (cleaned.length < 2) return
+        typeText[pkg] = cleaned
         typeFlush[pkg]?.let { handler.removeCallbacks(it) }
         val r = Runnable {
-            val n = typeCount[pkg] ?: 0
-            typeCount[pkg] = 0
-            if (n <= 0 || !Prefs(this).monitoring) return@Runnable
-            Store.insertAsync(Ev(System.currentTimeMillis(), "type", pkg, label, "", n.coerceAtMost(400).toString()))
+            val latest = typeText.remove(pkg).orEmpty()
+            if (latest.length < 2 || !Prefs(this).monitoring) return@Runnable
+            Store.insertAsync(Ev(System.currentTimeMillis(), "type", pkg, label, "", latest))
         }
         typeFlush[pkg] = r
-        handler.postDelayed(r, 4000)
+        handler.postDelayed(r, 3500)
     }
 
     private fun noteSearch(pkg: String, label: String, text: String) {
@@ -123,6 +139,73 @@ class DayAccessibilityService : AccessibilityService() {
         }
         searchTask = r
         handler.postDelayed(r, 1600)
+    }
+
+    private fun sample(pkg: String) {
+        if (Apps.isIgnored(pkg)) return
+        val now = System.currentTimeMillis()
+        if (pkg == lastSamplePkg && now - lastSampleAt < 16_000) return
+        val root = rootInActiveWindow ?: return
+        val active = root.packageName?.toString().orEmpty()
+        if (active.isNotBlank() && active != pkg) {
+            try {
+                root.recycle()
+            } catch (_: Exception) {
+            }
+            return
+        }
+        lastSampleAt = now
+        lastSamplePkg = pkg
+        val label = Apps.label(this, pkg)
+        val text = try {
+            harvest(root, Apps.category(pkg, label) == "chat")
+        } catch (_: Exception) {
+            ""
+        } finally {
+            try {
+                root.recycle()
+            } catch (_: Exception) {
+            }
+        }
+        if (text.length < 4 || text == lastPassage) return
+        lastPassage = text
+        Store.insertAsync(Ev(System.currentTimeMillis(), "read", pkg, label, "", text))
+    }
+
+    private fun harvest(root: AccessibilityNodeInfo, chat: Boolean): String {
+        val lines = ArrayList<String>(16)
+        var seen = 0
+        fun walk(node: AccessibilityNodeInfo?, depth: Int) {
+            if (node == null || depth > 8 || lines.size >= 16 || seen > 70) return
+            seen++
+            if (!node.isPassword) {
+                val t = node.text?.toString()?.replace(Regex("\\s+"), " ")?.trim().orEmpty()
+                if (keepLine(t)) lines.add(t)
+            }
+            val n = minOf(node.childCount, 8)
+            for (i in 0 until n) {
+                val c = node.getChild(i) ?: continue
+                try {
+                    walk(c, depth + 1)
+                } finally {
+                    try {
+                        c.recycle()
+                    } catch (_: Exception) {
+                    }
+                }
+            }
+        }
+        walk(root, 0)
+        val picked = if (chat) lines.takeLast(3) else lines.sortedByDescending { it.length }.take(2)
+        return Redact.passage(picked.distinct().joinToString("。"), 150)
+    }
+
+    private fun keepLine(t: String): Boolean {
+        if (t.length !in 4..100) return false
+        if (t in chrome) return false
+        if (t.matches(Regex("\\d{1,2}:\\d{2}"))) return false
+        if (t.count { it.isDigit() } > t.length * 0.6) return false
+        return !Redact.sensitive(false, t)
     }
 
     private fun digest(event: AccessibilityEvent): String {

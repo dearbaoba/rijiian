@@ -100,11 +100,15 @@ object Redact {
         return secret.containsMatchIn(hint)
     }
 
-    fun clean(raw: String): String {
+    fun clean(raw: String): String = passage(raw, 40)
+
+    fun passage(raw: String, n: Int): String {
         var s = raw.replace(Regex("\\s+"), " ").trim()
+        if (s.isEmpty()) return ""
+        if (sensitive(false, s)) return ""
         s = email.replace(s, "邮箱")
         s = longNum.replace(s, "****")
-        return clip(s, 40)
+        return clip(s, n)
     }
 
     fun clip(s: String, n: Int): String = if (s.length <= n) s else s.take(n) + "…"

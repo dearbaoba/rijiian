@@ -36,6 +36,11 @@ object Perms {
         }
     }
 
+    fun hasListener(ctx: Context): Boolean {
+        val flat = Settings.Secure.getString(ctx.contentResolver, "enabled_notification_listeners") ?: return false
+        return flat.split(':').any { it.startsWith(ctx.packageName + "/") }
+    }
+
     fun ignoringBattery(ctx: Context): Boolean {
         val pm = ctx.getSystemService(PowerManager::class.java) ?: return false
         return pm.isIgnoringBatteryOptimizations(ctx.packageName)

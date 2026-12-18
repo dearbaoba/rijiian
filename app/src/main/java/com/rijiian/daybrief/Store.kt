@@ -40,7 +40,7 @@ object Store {
             arrayOf("ts", "kind", "pkg", "label", "title", "detail"),
             "ts>=? AND ts<?",
             arrayOf(from.toString(), to.toString()),
-            null, null, "ts ASC", "4000",
+            null, null, "ts ASC", "8000",
         )
         val out = ArrayList<Ev>(c.count.coerceAtLeast(0))
         c.use {
@@ -127,8 +127,10 @@ object Store {
         val key = e.kind + "|" + e.pkg + "|" + e.title + "|" + e.detail
         val window = when (e.kind) {
             "click" -> 900L
-            "type" -> 2_000L
+            "type" -> 8_000L
             "search" -> 8_000L
+            "read" -> 40_000L
+            "media" -> 600_000L
             else -> 12_000L
         }
         val prev = seen[key] ?: 0L

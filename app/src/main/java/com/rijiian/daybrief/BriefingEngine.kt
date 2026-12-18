@@ -23,6 +23,9 @@ private class Session(
     val titles = LinkedHashSet<String>()
     val clicks = LinkedHashSet<String>()
     val searches = LinkedHashSet<String>()
+    val reads = LinkedHashSet<String>()
+    val written = LinkedHashSet<String>()
+    val playing = LinkedHashSet<String>()
     var typed: Int = 0
     val durMin: Int get() = ((end - start) / 60000L).toInt().coerceAtLeast(0)
 }
@@ -39,7 +42,7 @@ object BriefingEngine {
     fun compose(events: List<Ev>, now: Long): Composed {
         val sessions = sessions(events, now)
         val st = statsOf(sessions, events)
-        val memorable = sessions.filter { score(it) > 0 }.sortedByDescending { score(it) }.take(8).sortedBy { it.start }
+        val memorable = sessions.filter { score(it) > 0 }.sortedByDescending { score(it) }.take(6).sortedBy { it.start }
         val date = Times.dateLabel(now)
         if (memorable.isEmpty()) {
             val names = sessions.map { it.label }.filter { it.isNotBlank() }.distinct().take(6)
@@ -48,7 +51,8 @@ object BriefingEngine {
                 日笺 · $date
 
                 $seen
-                页面、点击和搜索还没记下来。打开「无障碍」之后，再生成一次，简报才会写成看过什么、点过什么。
+                $seen
+                文章、聊天、输入和正在播放的内容，要打开「无障碍」才会出现在屏幕文字里。歌名和视频名还要在系统里允许日笺读取通知。听得见但屏幕上没有字的声音，记不下来。
 
                 —— 只保存在这台手机上
             """.trimIndent()
@@ -70,7 +74,7 @@ object BriefingEngine {
         val marks = highlights(memorable)
         val body = buildString {
             append("日笺 · $date\n\n")
-            append("今天屏幕上留下来的，是这几处。\n\n")
+            append("今天实际留下的，是这些。\n\n")
             append(diary)
             if (marks.isNotBlank()) {
                 append("\n\n值得记住\n")
@@ -108,8 +112,22 @@ object BriefingEngine {
             val s = cur ?: return
             val end = at.coerceAtLeast(s.start).coerceAtMost(s.start + 3 * 3600_000)
             s.end = end
-            if (end - s.start >= 15_000 || s.searches.isNotEmpty() || s.titles.isNotEmpty() || s.clicks.isNotEmpty() || s.typed > 0) out.add(s)
+            if (
+                end - s.start >= 15_000 || s.searches.isNotEmpty() || s.titles.isNotEmpty() ||
+                s.clicks.isNotEmpty() || s.typed > 0 || s.reads.isNotEmpty() ||
+                s.written.isNotEmpty() || s.playing.isNotEmpty()
+            ) {
+                out.add(s)
+            }
             cur = null
+        }
+        fun ensure(e: Ev): Session {
+            val label = e.label.ifBlank { e.pkg.substringAfterLast('.') }
+            if (cur == null || cur!!.pkg != e.pkg) {
+                close(e.ts)
+                cur = Session(e.ts, e.ts, e.pkg, label, Apps.category(e.pkg, label))
+            }
+            return cur!!
         }
         for (e in sorted) {
             when (e.kind) {
@@ -132,8 +150,15 @@ object BriefingEngine {
                     val d = e.detail.trim()
                     if (d.length in 1..16 && d !in boringClick) cur?.clicks?.add(d)
                 }
-                "search" -> if (e.detail.isNotBlank()) cur?.searches?.add(e.detail.trim())
-                "type" -> cur?.let { it.typed += e.detail.toIntOrNull()?.coerceIn(1, 400) ?: 1 }
+                "search" -> if (e.detail.isNotBlank()) ensure(e).searches.add(clipQuote(e.detail))
+                "read" -> if (e.detail.length >= 4) ensure(e).reads.add(clipQuote(e.detail))
+                "media" -> if (e.detail.length >= 2) ensure(e).playing.add(clipQuote(e.detail))
+                "type" -> {
+                    val d = e.detail.trim()
+                    val n = d.toIntOrNull()
+                    if (n != null) cur?.let { it.typed += n.coerceIn(1, 400) }
+                    else if (d.length >= 2) ensure(e).written.add(clipQuote(d))
+                }
             }
         }
         close(now)
@@ -149,6 +174,9 @@ object BriefingEngine {
                 prev.titles.addAll(s.titles)
                 prev.clicks.addAll(s.clicks)
                 prev.searches.addAll(s.searches)
+                prev.reads.addAll(s.reads)
+                prev.written.addAll(s.written)
+                prev.playing.addAll(s.playing)
                 prev.typed += s.typed
             } else {
                 out.add(s)
@@ -157,48 +185,55 @@ object BriefingEngine {
         return out
     }
 
+    private fun clipQuote(raw: String): String {
+        val s = raw.trim().replace(Regex("\\s+"), " ")
+        return if (s.length <= 72) s else s.take(72) + "…"
+    }
+
     private fun score(s: Session): Int {
-        var n = s.searches.size * 8 + s.titles.size * 4 + s.clicks.size * 3
-        if (s.typed >= 8) n += 6 else if (s.typed > 0) n += 2
+        var n = s.reads.size * 10 + s.written.size * 9 + s.playing.size * 8 + s.searches.size * 6
+        n += s.titles.size * 2
+        if (s.typed >= 8) n += 2
         return n
     }
 
     private fun moment(s: Session): String? {
-        val titles = s.titles.take(2)
-        val searches = s.searches.take(2)
-        val clicks = s.clicks.take(2)
-        if (titles.isEmpty() && searches.isEmpty() && clicks.isEmpty() && s.typed == 0) return null
-        val sb = StringBuilder()
-        when {
-            searches.isNotEmpty() -> {
-                sb.append("在${s.label}搜了「${searches.joinToString("」「")}」")
-                if (titles.isNotEmpty()) sb.append("，页面是「${titles.joinToString("」「")}」")
+        val bits = mutableListOf<String>()
+        val play = s.playing.firstOrNull()
+        val read = s.reads.firstOrNull()
+        val wrote = s.written.firstOrNull()
+        val search = s.searches.take(2)
+        if (play != null) bits += "在听「$play」"
+        if (read != null) {
+            val verb = when (s.cat) {
+                "chat" -> "聊天里是"
+                "video" -> "画面上是"
+                "browser" -> "读到"
+                "music" -> "播放页上是"
+                else -> "屏幕上是"
             }
-            titles.isNotEmpty() -> sb.append("看了${s.label}的「${titles.joinToString("」「")}」")
-            else -> sb.append("在${s.label}")
+            bits += "${s.label}$verb「$read」"
+        } else if (play == null && s.titles.isNotEmpty()) {
+            bits += "在${s.label}看到「${s.titles.first()}」"
         }
-        if (clicks.isNotEmpty()) {
-            if (titles.isEmpty() && searches.isEmpty()) sb.append("点了${clicks.joinToString("、")}")
-            else sb.append("，点了${clicks.joinToString("、")}")
-        }
-        if (s.typed >= 8) sb.append("，写了一段")
-        else if (s.typed > 0) sb.append("，写了几句")
-        sb.append("。")
-        return sb.toString()
+        if (search.isNotEmpty()) bits += "还搜了「${search.joinToString("」「")}」"
+        if (wrote != null) bits += "自己写下「$wrote」"
+        else if (s.typed >= 8 && read == null) bits += "在${s.label}写过一段，正文当时没留下"
+        if (bits.isEmpty()) return null
+        return bits.joinToString("，") + "。"
     }
 
     private fun highlights(sessions: List<Session>): String {
-        val searches = sessions.flatMap { it.searches }.distinct().take(4)
-        val titles = sessions.flatMap { it.titles }.distinct().take(4)
-        val clicks = sessions.flatMap { it.clicks }.distinct().take(4)
-        val wrote = sessions.any { it.typed >= 8 }
         val bits = mutableListOf<String>()
-        if (searches.isNotEmpty()) bits += "搜过「${searches.joinToString("」「")}」"
-        if (titles.isNotEmpty()) bits += "看过「${titles.joinToString("」「")}」"
-        if (clicks.isNotEmpty()) bits += "点过${clicks.joinToString("、")}"
-        if (wrote) bits += "有一段是自己写下的"
+        for (s in sessions) {
+            s.written.firstOrNull()?.let { bits += "写下「$it」" }
+            s.reads.firstOrNull()?.let { bits += "「$it」" }
+            s.playing.firstOrNull()?.let { bits += "听了「$it」" }
+            s.searches.firstOrNull()?.let { bits += "找过「$it」" }
+            if (bits.size >= 4) break
+        }
         if (bits.isEmpty()) return ""
-        return bits.joinToString("。") + "。"
+        return "今天比较清楚的是：" + bits.take(4).joinToString("，") + "。"
     }
 
     private fun periodKey(ts: Long): Int {

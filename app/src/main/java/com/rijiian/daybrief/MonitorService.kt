@@ -52,7 +52,7 @@ class MonitorService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        startAsForeground("正在记录今天的使用，晚上写成简报")
+        startAsForeground("正在记下屏幕上的内容")
         if (intent?.action == ACTION_STOP || !Prefs(this).monitoring) {
             stopForeground(STOP_FOREGROUND_REMOVE)
             stopSelf()
@@ -85,6 +85,7 @@ class MonitorService : Service() {
         try {
             if (!Prefs(this).monitoring) return
             scanUsage()
+            PlayWatcher.scan(this)
             val now = System.currentTimeMillis()
             val events = Store.events(Times.startOfDay(now), now + 1)
             val min = BriefingEngine.stats(events, now).screenMin
