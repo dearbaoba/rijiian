@@ -463,7 +463,7 @@
                 android:layout_height="wrap_content"
                 android:layout_marginTop="18dp"
                 android:lineSpacingExtra="4dp"
-                android:text="会记下：屏幕上读到的文章、聊天、字幕，自己输入的文字，以及正在播放的歌名或视频名。\n\n不会做：不联网、不上传、不录音。密码、验证码和银行卡号直接丢掉。听得见但屏幕上没有字的声音，记不下来。\n\n记录时，通知栏会一直显示日笺，你可以随时停掉。"
+                android:text="会记下：当时屏幕上能读到的字，按出现顺序保存，包括文章、聊天、字幕和输入。正在播放的歌名或视频名也会记下。\n\n不会做：不截屏、不认画面、不录音、不联网。密码、验证码和银行卡号直接丢掉。同一画面不重复存。听得见但屏幕上没有字的声音，记不下来。\n\n记录时，通知栏会一直显示日笺，你可以随时停掉。"
                 android:textColor="@color/muted"
                 android:textSize="14sp" />
 

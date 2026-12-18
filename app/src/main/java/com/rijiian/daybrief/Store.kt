@@ -40,7 +40,7 @@ object Store {
             arrayOf("ts", "kind", "pkg", "label", "title", "detail"),
             "ts>=? AND ts<?",
             arrayOf(from.toString(), to.toString()),
-            null, null, "ts ASC", "8000",
+            null, null, "ts ASC", "20000",
         )
         val out = ArrayList<Ev>(c.count.coerceAtLeast(0))
         c.use {
@@ -129,7 +129,7 @@ object Store {
             "click" -> 900L
             "type" -> 8_000L
             "search" -> 8_000L
-            "read" -> 40_000L
+            "read" -> 20_000L
             "media" -> 600_000L
             else -> 12_000L
         }

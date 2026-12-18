@@ -37,7 +37,7 @@ class DayAccessibilityService : AccessibilityService() {
                     val pkg = event.packageName?.toString() ?: return
                     if (Apps.isIgnored(pkg)) return
                     val now = System.currentTimeMillis()
-                    if (pkg == lastSamplePkg && now - lastSampleAt < 18_000) return
+                    if (pkg == lastSamplePkg && now - lastSampleAt < 4_000) return
                     sample(pkg)
                 }
                 AccessibilityEvent.TYPE_VIEW_CLICKED -> onClick(event)
@@ -108,7 +108,7 @@ class DayAccessibilityService : AccessibilityService() {
             hint.contains("search", true) ||
             id.contains("search", true) ||
             (event.className?.toString()?.contains("Search", true) == true)
-        if (searchy && typed.length in 2..80 && !Redact.sensitive(false, typed)) {
+        if (searchy && typed.length in 2..200 && !Redact.sensitive(false, typed)) {
             noteSearch(pkg, Apps.label(this, pkg), typed)
         } else if (typed.length >= 2) {
             noteType(pkg, Apps.label(this, pkg), typed)
@@ -116,7 +116,7 @@ class DayAccessibilityService : AccessibilityService() {
     }
 
     private fun noteType(pkg: String, label: String, text: String) {
-        val cleaned = Redact.passage(text, 80)
+        val cleaned = Redact.passage(text, 500)
         if (cleaned.length < 2) return
         typeText[pkg] = cleaned
         typeFlush[pkg]?.let { handler.removeCallbacks(it) }
@@ -130,7 +130,7 @@ class DayAccessibilityService : AccessibilityService() {
     }
 
     private fun noteSearch(pkg: String, label: String, text: String) {
-        val cleaned = Redact.clean(text)
+        val cleaned = Redact.passage(text, 120)
         if (cleaned.length < 2) return
         searchTask?.let { handler.removeCallbacks(it) }
         val r = Runnable {
@@ -144,7 +144,7 @@ class DayAccessibilityService : AccessibilityService() {
     private fun sample(pkg: String) {
         if (Apps.isIgnored(pkg)) return
         val now = System.currentTimeMillis()
-        if (pkg == lastSamplePkg && now - lastSampleAt < 16_000) return
+        if (pkg == lastSamplePkg && now - lastSampleAt < 4_000) return
         val root = rootInActiveWindow ?: return
         val active = root.packageName?.toString().orEmpty()
         if (active.isNotBlank() && active != pkg) {
@@ -167,22 +167,23 @@ class DayAccessibilityService : AccessibilityService() {
             } catch (_: Exception) {
             }
         }
-        if (text.length < 4 || text == lastPassage) return
+        if (text.length < 2 || sameScreen(lastPassage, text)) return
         lastPassage = text
         Store.insertAsync(Ev(System.currentTimeMillis(), "read", pkg, label, "", text))
     }
 
     private fun harvest(root: AccessibilityNodeInfo, chat: Boolean): String {
-        val lines = ArrayList<String>(16)
+        val lines = ArrayList<String>(64)
+        val seenLine = HashSet<String>()
         var seen = 0
         fun walk(node: AccessibilityNodeInfo?, depth: Int) {
-            if (node == null || depth > 8 || lines.size >= 16 || seen > 70) return
+            if (node == null || depth > 16 || seen > 480) return
             seen++
-            if (!node.isPassword) {
-                val t = node.text?.toString()?.replace(Regex("\\s+"), " ")?.trim().orEmpty()
-                if (keepLine(t)) lines.add(t)
+            if (!node.isPassword && lines.size < 160) {
+                addLine(lines, seenLine, node.text?.toString().orEmpty())
+                addLine(lines, seenLine, node.contentDescription?.toString().orEmpty())
             }
-            val n = minOf(node.childCount, 8)
+            val n = minOf(node.childCount, 30)
             for (i in 0 until n) {
                 val c = node.getChild(i) ?: continue
                 try {
@@ -196,32 +197,36 @@ class DayAccessibilityService : AccessibilityService() {
             }
         }
         walk(root, 0)
-        val picked = if (chat) {
-            lines.takeLast(6).sortedByDescending { lineScore(it) }.take(2)
-        } else {
-            lines.sortedByDescending { lineScore(it) }.take(2)
-        }
-        if (picked.isEmpty() || lineScore(picked.first()) < 8) return ""
-        return Redact.passage(picked.distinct().joinToString("。"), 160)
+        val use = if (chat) lines.takeLast(100) else lines.take(100)
+        return Redact.page(use.joinToString("\n"), 4000)
+    }
+
+    private fun addLine(lines: ArrayList<String>, seen: HashSet<String>, raw: String) {
+        val t = raw.replace(Regex("\\s+"), " ").trim()
+        if (!keepLine(t) || !seen.add(t)) return
+        lines.add(t)
     }
 
     private fun keepLine(t: String): Boolean {
-        if (t.length !in 4..100) return false
+        if (t.length !in 1..240) return false
         if (t in chrome) return false
-        if (t.matches(Regex("\\d{1,2}:\\d{2}"))) return false
-        if (t.count { it.isDigit() } > t.length * 0.6) return false
+        if (t.matches(Regex(".{0,8}(按钮|图片|链接|复选框|开关)"))) return false
+        if (t.count { it.isDigit() } > t.length * 0.7) return false
         val han = t.count { it.code in 0x4E00..0x9FFF }
-        if (han < 2) return false
-        if (Regex("点赞|评论|转发|广告|跳过|开通会员|立即下载|获赞|播放量|全屏").containsMatchIn(t) && t.length < 16) return false
+        val letters = t.count { it.isLetter() }
+        if (han < 1 && letters < 3) return false
         return !Redact.sensitive(false, t)
     }
 
-    private fun lineScore(t: String): Int {
-        var n = t.count { it.code in 0x4E00..0x9FFF }.coerceAtMost(24)
-        if (t.any { it in "，。？！；" }) n += 8
-        if (t.length in 10..42) n += 4
-        if (Regex("今天|明天|晚上|回家|吃饭|记得|可以").containsMatchIn(t)) n += 6
-        return n
+    private fun sameScreen(prev: String, next: String): Boolean {
+        if (prev.isEmpty()) return false
+        if (prev == next) return true
+        val a = prev.lineSequence().filter { it.length >= 2 }.toSet()
+        val b = next.lineSequence().filter { it.length >= 2 }.toSet()
+        if (a.isEmpty() || b.isEmpty()) return false
+        val inter = a.count { it in b }
+        val union = a.size + b.size - inter
+        return union > 0 && inter * 100 / union >= 82
     }
 
     private fun digest(event: AccessibilityEvent): String {

@@ -146,13 +146,13 @@ object BriefingEngine {
                     if (d.length in 1..16 && d !in boringClick) cur?.clicks?.add(d)
                 }
                 "search" -> if (e.detail.isNotBlank()) ensure(e).searches.add(clipQuote(e.detail))
-                "read" -> if (e.detail.length >= 4) ensure(e).reads.add(clipQuote(e.detail))
+                "read" -> if (e.detail.length >= 2) ensure(e).reads.add(e.detail.take(4000))
                 "media" -> if (e.detail.length >= 2) ensure(e).playing.add(clipQuote(e.detail))
                 "type" -> {
                     val d = e.detail.trim()
                     val n = d.toIntOrNull()
                     if (n != null) cur?.let { it.typed += n.coerceIn(1, 400) }
-                    else if (d.length >= 2) ensure(e).written.add(clipQuote(d))
+                    else if (d.length >= 2) ensure(e).written.add(if (d.length <= 500) d else d.take(500) + "…")
                 }
             }
         }
@@ -189,7 +189,7 @@ object BriefingEngine {
 
     private fun substance(raw: String): Int {
         val s = raw.trim()
-        if (s.length !in 4..90) return 0
+        if (s.length !in 4..160) return 0
         if (s in boringTitle || s in boringClick) return 0
         val han = s.count { it.code in 0x4E00..0x9FFF }
         if (han < 2) return 0
@@ -206,7 +206,7 @@ object BriefingEngine {
     private fun fragments(raw: String): List<String> {
         return raw.split('。', '！', '？', '\n', '；')
             .map { it.trim().trim('「', '」', ' ', '，') }
-            .filter { it.length in 4..80 }
+            .filter { it.length in 4..160 }
     }
 
     private fun bestOf(texts: Collection<String>): String? {

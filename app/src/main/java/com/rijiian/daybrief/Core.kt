@@ -111,6 +111,18 @@ object Redact {
         return clip(s, n)
     }
 
+    fun page(raw: String, n: Int): String {
+        val kept = ArrayList<String>()
+        for (line in raw.split('\n')) {
+            var s = line.replace(Regex("\\s+"), " ").trim()
+            if (s.isEmpty() || sensitive(false, s)) continue
+            s = email.replace(s, "邮箱")
+            s = longNum.replace(s, "****")
+            kept.add(s)
+        }
+        return clip(kept.joinToString("\n"), n)
+    }
+
     fun clip(s: String, n: Int): String = if (s.length <= n) s else s.take(n) + "…"
 }
 
