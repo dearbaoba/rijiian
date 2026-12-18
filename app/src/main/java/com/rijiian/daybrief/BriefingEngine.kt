@@ -39,52 +39,46 @@ object BriefingEngine {
     fun compose(events: List<Ev>, now: Long): Composed {
         val sessions = sessions(events, now)
         val st = statsOf(sessions, events)
+        val memorable = sessions.filter { score(it) > 0 }.sortedByDescending { score(it) }.take(8).sortedBy { it.start }
         val date = Times.dateLabel(now)
-        if (sessions.isEmpty()) {
+        if (memorable.isEmpty()) {
+            val names = sessions.map { it.label }.filter { it.isNotBlank() }.distinct().take(6)
+            val seen = if (names.isEmpty()) "今天几乎没有记下使用。" else "今天只记下打开过${names.joinToString("、")}。"
             val body = """
                 日笺 · $date
 
-                今天几乎没有记下使用。
-                到系统设置里打开「使用情况访问」。想在简报里看到页面和点击，再打开「无障碍」，然后回到日笺确认正在记录。
+                $seen
+                页面、点击和搜索还没记下来。打开「无障碍」之后，再生成一次，简报才会写成看过什么、点过什么。
 
                 —— 只保存在这台手机上
             """.trimIndent()
-            return Composed(0, "今天几乎没有记录", body)
-        }
-
-        val topLine = if (st.top.isEmpty()) {
-            ""
-        } else {
-            "最久的是" + st.top.take(3).joinToString("、") { "${it.first}（${Times.durText(it.second)}）" } + "。"
-        }
-        val head = buildString {
-            append("今天屏幕亮着${Times.durText(st.screenMin)}")
-            append("，解锁${st.unlocks}次")
-            append("，用过${st.appCount}个应用。")
-            if (topLine.isNotEmpty()) append(topLine)
+            return Composed(st.screenMin, "今天还没有页面记录", body)
         }
 
         val grouped = linkedMapOf<Int, MutableList<Session>>()
-        for (s in sessions) {
-            val key = periodKey(s.start)
-            grouped.getOrPut(key) { mutableListOf() }.add(s)
-        }
-        val sectionText = buildString {
+        for (s in memorable) grouped.getOrPut(periodKey(s.start)) { mutableListOf() }.add(s)
+        val diary = buildString {
             for ((key, list) in grouped.toSortedMap()) {
-                val picked = pick(list)
-                if (picked.isEmpty()) continue
-                append("\n\n")
+                val lines = list.mapNotNull { moment(it) }
+                if (lines.isEmpty()) continue
+                if (isNotEmpty()) append("\n\n")
                 append(periodName(key))
-                for (s in picked.sortedBy { it.start }) {
-                    append("\n")
-                    append(line(s))
-                }
+                append("。")
+                append(lines.joinToString(""))
             }
         }
-
-        val closing = closing(sessions)
-        val body = "日笺 · $date\n\n$head$sectionText\n\n收束\n$closing\n\n—— 只保存在这台手机上"
-        val headline = "今天屏幕亮着${Times.durText(st.screenMin)}"
+        val marks = highlights(memorable)
+        val body = buildString {
+            append("日笺 · $date\n\n")
+            append("今天屏幕上留下来的，是这几处。\n\n")
+            append(diary)
+            if (marks.isNotBlank()) {
+                append("\n\n值得记住\n")
+                append(marks)
+            }
+            append("\n\n—— 只保存在这台手机上")
+        }
+        val headline = marks.lineSequence().firstOrNull()?.take(28)?.ifBlank { null } ?: "今天的日笺"
         return Composed(st.screenMin, headline, body)
     }
 
@@ -114,7 +108,7 @@ object BriefingEngine {
             val s = cur ?: return
             val end = at.coerceAtLeast(s.start).coerceAtMost(s.start + 3 * 3600_000)
             s.end = end
-            if (end - s.start >= 15_000 || s.searches.isNotEmpty()) out.add(s)
+            if (end - s.start >= 15_000 || s.searches.isNotEmpty() || s.titles.isNotEmpty() || s.clicks.isNotEmpty() || s.typed > 0) out.add(s)
             cur = null
         }
         for (e in sorted) {
@@ -163,50 +157,48 @@ object BriefingEngine {
         return out
     }
 
-    private fun pick(list: List<Session>): List<Session> {
-        val must = list.filter { it.searches.isNotEmpty() || it.durMin >= 8 }
-        if (must.isEmpty()) return list.filter { it.durMin >= 3 }.take(2)
-        val searches = list.filter { it.searches.isNotEmpty() }
-        val rest = list.filter { it.searches.isEmpty() && it.durMin >= 8 }.sortedByDescending { it.durMin }
-        return (searches + rest).distinct().take(5).sortedBy { it.start }
+    private fun score(s: Session): Int {
+        var n = s.searches.size * 8 + s.titles.size * 4 + s.clicks.size * 3
+        if (s.typed >= 8) n += 6 else if (s.typed > 0) n += 2
+        return n
     }
 
-    private fun line(s: Session): String {
-        val bits = mutableListOf<String>()
-        val title = s.titles.firstOrNull()
-        var head = "${Times.hm(s.start)} ${s.label}"
-        if (title != null) head += "「$title」"
-        val dur = s.durMin.coerceAtLeast(1)
-        bits += "$head，约${Times.durText(dur)}"
-        if (s.searches.isNotEmpty()) bits += "搜过「${s.searches.take(2).joinToString("」「")}」"
-        if (s.clicks.isNotEmpty()) bits += "点了${s.clicks.take(2).joinToString("、")}"
-        if (s.typed >= 8) bits += "输入了一段文字"
-        else if (s.typed > 0) bits += "有少量输入"
-        return bits.joinToString("，") + "。"
-    }
-
-    private fun closing(sessions: List<Session>): String {
-        val total = sessions.sumOf { it.durMin }.coerceAtLeast(1)
-        fun sum(cat: String) = sessions.filter { it.cat == cat }.sumOf { it.durMin }
-        val chat = sum("chat")
-        val video = sum("video")
-        val work = sum("work")
-        val map = sum("map")
-        val parts = mutableListOf<String>()
+    private fun moment(s: Session): String? {
+        val titles = s.titles.take(2)
+        val searches = s.searches.take(2)
+        val clicks = s.clicks.take(2)
+        if (titles.isEmpty() && searches.isEmpty() && clicks.isEmpty() && s.typed == 0) return null
+        val sb = StringBuilder()
         when {
-            work >= 30 && work >= chat && work >= video -> parts += "今天有一段比较完整的工作。"
-            chat * 100 / total >= 28 && chat >= video -> parts += "今天大半时间在回消息。"
-            video * 100 / total >= 28 -> parts += "看视频占了今天不少时间。"
-            else -> parts += "今天的使用比较散。"
+            searches.isNotEmpty() -> {
+                sb.append("在${s.label}搜了「${searches.joinToString("」「")}」")
+                if (titles.isNotEmpty()) sb.append("，页面是「${titles.joinToString("」「")}」")
+            }
+            titles.isNotEmpty() -> sb.append("看了${s.label}的「${titles.joinToString("」「")}」")
+            else -> sb.append("在${s.label}")
         }
-        if (work >= 25 && parts.none { it.contains("工作") }) parts += "中间有一段办公。"
-        if (map >= 8) parts += "有一段导航，像是出过门。"
-        val longest = sessions.maxByOrNull { it.durMin }
-        if (longest != null && longest.durMin >= 30) {
-            parts += "最长的一段是${longest.label}，约${Times.durText(longest.durMin)}。"
+        if (clicks.isNotEmpty()) {
+            if (titles.isEmpty() && searches.isEmpty()) sb.append("点了${clicks.joinToString("、")}")
+            else sb.append("，点了${clicks.joinToString("、")}")
         }
-        if (sessions.any { Times.hour(it.start) >= 23 }) parts += "夜里屏幕还亮过一阵。"
-        return parts.joinToString("")
+        if (s.typed >= 8) sb.append("，写了一段")
+        else if (s.typed > 0) sb.append("，写了几句")
+        sb.append("。")
+        return sb.toString()
+    }
+
+    private fun highlights(sessions: List<Session>): String {
+        val searches = sessions.flatMap { it.searches }.distinct().take(4)
+        val titles = sessions.flatMap { it.titles }.distinct().take(4)
+        val clicks = sessions.flatMap { it.clicks }.distinct().take(4)
+        val wrote = sessions.any { it.typed >= 8 }
+        val bits = mutableListOf<String>()
+        if (searches.isNotEmpty()) bits += "搜过「${searches.joinToString("」「")}」"
+        if (titles.isNotEmpty()) bits += "看过「${titles.joinToString("」「")}」"
+        if (clicks.isNotEmpty()) bits += "点过${clicks.joinToString("、")}"
+        if (wrote) bits += "有一段是自己写下的"
+        if (bits.isEmpty()) return ""
+        return bits.joinToString("。") + "。"
     }
 
     private fun periodKey(ts: Long): Int {

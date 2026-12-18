@@ -410,7 +410,7 @@ class MainActivity : AppCompatActivity() {
         override fun onBindViewHolder(holder: Holder, position: Int) {
             val row = items[position]
             holder.day.text = Times.prettyDay(row.day)
-            holder.min.text = "屏幕 ${Times.durText(row.screenMin)}"
+            holder.min.text = "已写好"
             holder.card.setBackgroundResource(if (row.day == selected) R.drawable.bg_card_on else R.drawable.bg_card)
             holder.itemView.setOnClickListener { onPick(row) }
         }
