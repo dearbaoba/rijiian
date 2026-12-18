@@ -7,9 +7,7 @@ class App : Application() {
         super.onCreate()
         Store.init(this)
         Notif.ensure(this)
-        if (Prefs(this).monitoring) {
-            MonitorService.start(this)
-            Scheduler.schedule(this)
-        }
+        Scheduler.cancel(this)
+        if (Prefs(this).monitoring) MonitorService.start(this)
     }
 }

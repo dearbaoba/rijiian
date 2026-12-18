@@ -2,12 +2,10 @@ package com.rijiian.daybrief
 
 import android.Manifest
 import android.annotation.SuppressLint
-import android.app.AlarmManager
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
-import android.os.PowerManager
 import android.provider.Settings
 import android.view.Gravity
 import android.view.LayoutInflater
@@ -23,8 +21,6 @@ import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import com.google.android.material.button.MaterialButton
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
-import com.google.android.material.timepicker.MaterialTimePicker
-import com.google.android.material.timepicker.TimeFormat
 
 class MainActivity : AppCompatActivity() {
     private val prefs by lazy { Prefs(this) }
@@ -68,15 +64,14 @@ class MainActivity : AppCompatActivity() {
             nav.selectedItemId = R.id.nav_set
             askNotif()
         }
-        findViewById<View>(R.id.btn_generate).setOnClickListener { generate() }
+        findViewById<View>(R.id.btn_generate).setOnClickListener { pickDay() }
+        findViewById<View>(R.id.btn_pick).setOnClickListener { pickDay() }
         findViewById<View>(R.id.btn_share).setOnClickListener { share() }
         findViewById<View>(R.id.btn_toggle).setOnClickListener { toggle() }
         findViewById<View>(R.id.btn_usage).setOnClickListener { open(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS)) }
         findViewById<View>(R.id.btn_a11y).setOnClickListener { open(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
         findViewById<View>(R.id.btn_notif).setOnClickListener { askNotif() }
         findViewById<View>(R.id.btn_bat).setOnClickListener { askBattery() }
-        findViewById<View>(R.id.btn_alarm).setOnClickListener { askAlarm() }
-        findViewById<View>(R.id.btn_time).setOnClickListener { pickTime() }
         findViewById<View>(R.id.btn_details).setOnClickListener {
             open(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName")))
         }
@@ -100,10 +95,7 @@ class MainActivity : AppCompatActivity() {
 
     override fun onResume() {
         super.onResume()
-        if (prefs.monitoring) {
-            MonitorService.start(this)
-            Scheduler.schedule(this)
-        }
+        if (prefs.monitoring) MonitorService.start(this)
         reload()
         tickAgain()
     }
@@ -143,7 +135,7 @@ class MainActivity : AppCompatActivity() {
     private fun bindToday(stats: Stats) {
         findViewById<TextView>(R.id.today_time).text = Times.durText(stats.screenMin)
         findViewById<TextView>(R.id.today_meta).text = "解锁 ${stats.unlocks} 次 · ${stats.appCount} 个应用"
-        findViewById<TextView>(R.id.today_next).text = "每天 ${Times.clock(prefs.hour, prefs.minute)} 自动写一份。不想等就点下面。"
+        findViewById<TextView>(R.id.today_next).text = "有记录的日期都可以随时生成简报，不会每天提醒。"
         val empty = findViewById<TextView>(R.id.today_empty)
         val bars = findViewById<LinearLayout>(R.id.today_bars)
         bars.removeAllViews()
@@ -269,27 +261,14 @@ class MainActivity : AppCompatActivity() {
         val toggle = findViewById<MaterialButton>(R.id.btn_toggle)
         toggle.text = if (on) "停止记录" else "开始全天记录"
         findViewById<TextView>(R.id.monitor_hint).text = if (on) {
-            "正在记。通知栏里能看到日笺，晚上 ${Times.clock(prefs.hour, prefs.minute)} 写简报。"
+            "正在记。通知栏里能看到日笺。想看哪一天，就自己选日期生成简报。"
         } else {
             "还没开始。权限没开齐也能先记一部分，但简报会缺时长或页面。"
         }
         findViewById<TextView>(R.id.perm_usage).text = mark("使用情况访问", Perms.hasUsage(this), "每个应用用了多久")
         findViewById<TextView>(R.id.perm_a11y).text = mark("无障碍", Perms.hasA11y(this), "页面标题、点击、搜索")
-        findViewById<TextView>(R.id.perm_notif).text = mark("通知", Perms.hasNotif(this), "显示正在记录，并送来简报")
+        findViewById<TextView>(R.id.perm_notif).text = mark("通知", Perms.hasNotif(this), "显示正在记录")
         findViewById<TextView>(R.id.perm_bat).text = mark("电池不限制", Perms.ignoringBattery(this), "避免记录被中途杀掉")
-        val alarmBtn = findViewById<View>(R.id.btn_alarm)
-        val alarmLabel = findViewById<TextView>(R.id.perm_alarm)
-        if (Build.VERSION.SDK_INT >= 31) {
-            val am = getSystemService(AlarmManager::class.java)
-            val ok = am?.canScheduleExactAlarms() == true
-            alarmLabel.visibility = View.VISIBLE
-            alarmBtn.visibility = View.VISIBLE
-            alarmLabel.text = mark("准时提醒", ok, "让简报尽量卡在设定的分钟")
-        } else {
-            alarmLabel.visibility = View.GONE
-            alarmBtn.visibility = View.GONE
-        }
-        findViewById<TextView>(R.id.time_label).text = "当前是每天 ${Times.clock(prefs.hour, prefs.minute)}"
     }
 
     private fun mark(name: String, ok: Boolean, why: String): String {
@@ -308,20 +287,41 @@ class MainActivity : AppCompatActivity() {
             prefs.introDone = true
             findViewById<View>(R.id.intro).visibility = View.GONE
             MonitorService.start(this)
-            Scheduler.schedule(this)
             askNotif()
             toast("开始记录")
         }
         reload()
     }
 
-    private fun generate() {
-        toast("正在整理今天")
+    private fun pickDay() {
         Thread {
-            val composed = Briefings.generate(this)
+            val days = Store.recordedDays()
             runOnUiThread {
                 if (isDestroyed) return@runOnUiThread
-                selectedDay = Times.dayKey()
+                if (days.isEmpty()) {
+                    toast("还没有记录")
+                    return@runOnUiThread
+                }
+                val labels = days.map { d ->
+                    val name = Times.prettyDay(d)
+                    if (d == Times.dayKey()) "$name · 今天" else name
+                }.toTypedArray()
+                MaterialAlertDialogBuilder(this)
+                    .setTitle("生成哪一天")
+                    .setItems(labels) { _, which -> generate(days[which]) }
+                    .setNegativeButton("取消", null)
+                    .show()
+            }
+        }.start()
+    }
+
+    private fun generate(day: String) {
+        toast("正在整理 ${Times.prettyDay(day)}")
+        Thread {
+            val composed = Briefings.generate(this, day)
+            runOnUiThread {
+                if (isDestroyed) return@runOnUiThread
+                selectedDay = day
                 showBody(composed.body)
                 findViewById<com.google.android.material.bottomnavigation.BottomNavigationView>(R.id.nav).selectedItemId = R.id.nav_brief
                 reload()
@@ -355,23 +355,6 @@ class MainActivity : AppCompatActivity() {
             .show()
     }
 
-    private fun pickTime() {
-        val picker = MaterialTimePicker.Builder()
-            .setTimeFormat(TimeFormat.CLOCK_24H)
-            .setHour(prefs.hour)
-            .setMinute(prefs.minute)
-            .setTitleText("每天生成简报")
-            .build()
-        picker.addOnPositiveButtonClickListener {
-            prefs.hour = picker.hour
-            prefs.minute = picker.minute
-            if (prefs.monitoring) Scheduler.schedule(this)
-            bindSettings()
-            findViewById<TextView>(R.id.today_next).text = "每天 ${Times.clock(prefs.hour, prefs.minute)} 自动写一份。不想等就点下面。"
-        }
-        picker.show(supportFragmentManager, "time")
-    }
-
     private fun askNotif() {
         if (Build.VERSION.SDK_INT >= 33 && !Perms.hasNotif(this)) {
             ActivityCompat.requestPermissions(this, arrayOf(Manifest.permission.POST_NOTIFICATIONS), 41)
@@ -388,16 +371,6 @@ class MainActivity : AppCompatActivity() {
                 startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
             } catch (_: Exception) {
                 toast("请到系统电池设置里把日笺设为不限制")
-            }
-        }
-    }
-
-    private fun askAlarm() {
-        if (Build.VERSION.SDK_INT >= 31) {
-            try {
-                startActivity(Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM))
-            } catch (_: Exception) {
-                toast("请到系统里允许日笺的闹钟和提醒")
             }
         }
     }

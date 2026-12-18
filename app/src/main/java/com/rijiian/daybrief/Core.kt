@@ -25,6 +25,23 @@ object Times {
         return c.timeInMillis
     }
 
+    fun startOfDayKey(day: String): Long {
+        val p = day.split("-")
+        val c = Calendar.getInstance()
+        c.clear()
+        if (p.size != 3) return startOfDay()
+        c.set(p[0].toInt(), p[1].toInt() - 1, p[2].toInt(), 0, 0, 0)
+        c.set(Calendar.MILLISECOND, 0)
+        return c.timeInMillis
+    }
+
+    fun nextDay(day: String): String {
+        val c = Calendar.getInstance()
+        c.timeInMillis = startOfDayKey(day)
+        c.add(Calendar.DAY_OF_YEAR, 1)
+        return dayKey(c.timeInMillis)
+    }
+
     fun dayKey(ts: Long = System.currentTimeMillis()): String {
         val c = Calendar.getInstance()
         c.timeInMillis = ts

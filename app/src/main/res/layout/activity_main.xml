@@ -146,7 +146,7 @@
                         android:layout_width="match_parent"
                         android:layout_height="48dp"
                         android:layout_marginTop="12dp"
-                        android:text="现在生成简报" />
+                        android:text="选择日期生成" />
                 </LinearLayout>
             </ScrollView>
 
@@ -167,7 +167,7 @@
                         android:id="@+id/brief_empty"
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:text="还没有简报。到点会自动写一份，也可以现在就生成。"
+                        android:text="还没有简报。有记录的日期都可以随时生成，不会每天提醒。"
                         android:textColor="@color/muted"
                         android:textSize="14sp" />
 
@@ -178,6 +178,13 @@
                         android:lineSpacingExtra="4dp"
                         android:textColor="@color/fg"
                         android:textSize="16sp" />
+
+                    <com.google.android.material.button.MaterialButton
+                        android:id="@+id/btn_pick"
+                        android:layout_width="match_parent"
+                        android:layout_height="48dp"
+                        android:layout_marginTop="16dp"
+                        android:text="选择日期生成" />
 
                     <com.google.android.material.button.MaterialButton
                         android:id="@+id/btn_share"
@@ -342,50 +349,6 @@
                         app:strokeColor="@color/line" />
 
                     <TextView
-                        android:id="@+id/perm_alarm"
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:layout_marginTop="14dp"
-                        android:textColor="@color/fg"
-                        android:textSize="14sp" />
-
-                    <com.google.android.material.button.MaterialButton
-                        android:id="@+id/btn_alarm"
-                        style="@style/Widget.Material3.Button.OutlinedButton"
-                        android:layout_width="match_parent"
-                        android:layout_height="44dp"
-                        android:layout_marginTop="6dp"
-                        android:text="允许准时提醒"
-                        android:textColor="@color/fg"
-                        app:strokeColor="@color/line" />
-
-                    <TextView
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:layout_marginTop="22dp"
-                        android:text="每天写简报"
-                        android:textColor="@color/fg"
-                        android:textSize="15sp" />
-
-                    <TextView
-                        android:id="@+id/time_label"
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:layout_marginTop="8dp"
-                        android:textColor="@color/muted"
-                        android:textSize="14sp" />
-
-                    <com.google.android.material.button.MaterialButton
-                        android:id="@+id/btn_time"
-                        style="@style/Widget.Material3.Button.OutlinedButton"
-                        android:layout_width="match_parent"
-                        android:layout_height="44dp"
-                        android:layout_marginTop="6dp"
-                        android:text="修改时间"
-                        android:textColor="@color/fg"
-                        app:strokeColor="@color/line" />
-
-                    <TextView
                         android:id="@+id/settings_note"
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
@@ -473,7 +436,7 @@
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="8dp"
-                android:text="到了晚上，把今天在这台手机上做的事，写成一份简报。"
+                android:text="随时把某一天在这台手机上做的事，写成一份简报。"
                 android:textColor="@color/fg"
                 android:textSize="16sp" />
 

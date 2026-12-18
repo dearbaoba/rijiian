@@ -78,6 +78,21 @@ object Store {
         out
     }
 
+    fun recordedDays(): List<String> = call {
+        val c = helper.readableDatabase.rawQuery(
+            "SELECT DISTINCT strftime('%Y-%m-%d', ts/1000, 'unixepoch', 'localtime') AS d FROM events ORDER BY d DESC",
+            null,
+        )
+        val out = ArrayList<String>()
+        c.use {
+            while (it.moveToNext()) {
+                val day = it.getString(0) ?: continue
+                if (day.length == 10) out.add(day)
+            }
+        }
+        out
+    }
+
     fun saveBrief(day: String, at: Long, screenMin: Int, body: String) = call {
         val cv = ContentValues().apply {
             put("day", day)
