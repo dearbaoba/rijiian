@@ -293,7 +293,7 @@
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
                         android:layout_marginTop="6dp"
-                        android:text="只在浏览器、短视频和阅读应用里生效。你先向上滑一次，页面真的滚动之后，日笺才隔几秒再滑一下。点按、打字、下滑、灭屏或离开该应用就停。不会接管触摸。更新后如果无障碍是旧的，关掉再打开一次。"
+                        android:text="在浏览器、短视频、阅读应用和 X 里生效。你先向上滑一次，页面真的滚动之后，日笺才隔几秒再滑一下。点按、打字、下滑、灭屏或离开该应用就停。不会接管触摸。"
                         android:textColor="@color/muted"
                         android:textSize="13sp" />
 

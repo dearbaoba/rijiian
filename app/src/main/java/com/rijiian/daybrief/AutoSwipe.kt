@@ -118,6 +118,7 @@ class AutoSwipe(private val service: AccessibilityService) {
         if (cat == "browser") return "article"
         val s = (pkgName + " " + label).lowercase()
         if (s.contains("zhihu") || s.contains("知乎") || s.contains("weread") || s.contains("阅读") || s.contains("小说")) return "article"
+        if (pkgName.contains("twitter") || pkgName == "com.x.android" || label.equals("X", true) || label.equals("Twitter", true)) return "video"
         return null
     }
 
