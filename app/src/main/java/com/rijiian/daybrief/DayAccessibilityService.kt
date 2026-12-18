@@ -53,7 +53,6 @@ class DayAccessibilityService : AccessibilityService() {
             info.motionEventSources = 0
         }
         serviceInfo = info
-        active = this
         getSharedPreferences("rijiian", MODE_PRIVATE).registerOnSharedPreferenceChangeListener(prefWatch)
         val filter = IntentFilter(Intent.ACTION_SCREEN_OFF)
         val rx = object : BroadcastReceiver() {
@@ -71,7 +70,6 @@ class DayAccessibilityService : AccessibilityService() {
     }
 
     override fun onDestroy() {
-        if (active === this) active = null
         swipe.stop()
         screenReceiver?.let {
             try {
@@ -84,15 +82,6 @@ class DayAccessibilityService : AccessibilityService() {
         } catch (_: Exception) {
         }
         super.onDestroy()
-    }
-
-    fun toggleSwipe() {
-        swipe.toggle()
-    }
-
-    companion object {
-        @Volatile
-        var active: DayAccessibilityService? = null
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
