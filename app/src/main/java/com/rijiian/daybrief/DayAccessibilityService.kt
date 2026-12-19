@@ -131,7 +131,9 @@ class DayAccessibilityService : AccessibilityService() {
     override fun onKeyEvent(event: KeyEvent): Boolean {
         if (event.action == KeyEvent.ACTION_DOWN) {
             when (event.keyCode) {
-                KeyEvent.KEYCODE_BACK, KeyEvent.KEYCODE_HOME, KeyEvent.KEYCODE_APP_SWITCH -> swipe.stop()
+                KeyEvent.KEYCODE_BACK -> swipe.interrupt("返回")
+                KeyEvent.KEYCODE_HOME -> swipe.interrupt("主页")
+                KeyEvent.KEYCODE_APP_SWITCH -> swipe.interrupt("最近任务")
             }
         }
         return false

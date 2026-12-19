@@ -9,14 +9,20 @@ import android.os.Looper
 import android.view.accessibility.AccessibilityEvent
 import kotlin.random.Random
 
-/** 你先向上滑，才接着滑。点按、下滑、打字或离开当前应用就停。 */
+/** 你先向上滑，才接着滑。点屏幕、下滑、返回或离开当前应用就停。 */
 class AutoSwipe(private val service: AccessibilityService) {
     private val handler = Handler(Looper.getMainLooper())
     private var running = false
     private var video = false
     private var pkg = ""
     private var ignoreUntil = 0L
+    private var handsOffUntil = 0L
+    private var lastContentLog = 0L
     private val next = Runnable { step() }
+
+    fun interrupt(why: String) {
+        if (running) userStop(why)
+    }
 
     fun stop() {
         if (!running) return
@@ -33,30 +39,57 @@ class AutoSwipe(private val service: AccessibilityService) {
         val now = System.currentTimeMillis()
         val eventPkg = event.packageName?.toString().orEmpty()
         when (event.eventType) {
-            AccessibilityEvent.TYPE_VIEW_SCROLLED -> {
-                if (now < ignoreUntil) return
-                when (direction(event)) {
-                    1 -> if (!running) arm(eventPkg)
-                    -1 -> if (running) stop()
-                }
-            }
+            AccessibilityEvent.TYPE_VIEW_SCROLLED -> onScroll(event, eventPkg, now)
             AccessibilityEvent.TYPE_TOUCH_INTERACTION_START,
             AccessibilityEvent.TYPE_VIEW_CLICKED,
             AccessibilityEvent.TYPE_VIEW_LONG_CLICKED,
             AccessibilityEvent.TYPE_VIEW_TEXT_CHANGED,
-            -> if (running && now >= ignoreUntil) stop()
+            -> {
+                note("操作 ${typeName(event.eventType)} ${shortPkg(eventPkg)} 滑动中=$running 自己的滑动=${now < ignoreUntil}")
+                if (running) userStop(typeName(event.eventType))
+            }
             AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED,
             AccessibilityEvent.TYPE_WINDOWS_CHANGED,
-            -> if (running && now >= ignoreUntil && leftPage(eventPkg)) stop()
+            -> if (running && now >= ignoreUntil && leftPage(eventPkg)) userStop("离开页面")
+            AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED -> {
+                if (!running || now - lastContentLog < 2_000) return
+                lastContentLog = now
+                val piece = event.text?.firstOrNull()?.toString()?.take(20).orEmpty()
+                note("滑动中 画面变化 ${event.className?.toString()?.substringAfterLast('.')} $piece")
+            }
         }
     }
 
-    private fun arm(eventPkg: String) {
+    private fun onScroll(event: AccessibilityEvent, eventPkg: String, now: Long) {
+        val dir = direction(event)
+        if (running || kindOf(eventPkg) != null) {
+            note("滚动 dir=$dir delta=${event.scrollDeltaY} ${event.fromIndex}->${event.toIndex} 滑动中=$running 自己的滑动=${now < ignoreUntil}")
+        }
+        if (now < ignoreUntil) return
+        if (running) {
+            if (dir != 1) userStop(if (dir == -1) "向下滑" else "滚动")
+            return
+        }
+        if (dir == 1) arm(eventPkg, now)
+    }
+
+    private fun userStop(why: String) {
+        handsOffUntil = System.currentTimeMillis() + 4_000
+        note("上滑停止 $why")
+        stop()
+    }
+
+    private fun arm(eventPkg: String, now: Long) {
+        if (now < handsOffUntil) {
+            note("上滑未开始 刚停过")
+            return
+        }
         val kind = kindOf(eventPkg) ?: return
         pkg = eventPkg
         video = kind == "video"
         if (running) return
         running = true
+        note("上滑开始 ${shortPkg(eventPkg)} ${if (video) "视频" else "文章"}")
         show("正在替你上滑，点一下就停")
         schedule()
     }
@@ -142,4 +175,18 @@ class AutoSwipe(private val service: AccessibilityService) {
         } catch (_: Exception) {
         }
     }
+
+    private fun note(message: String) {
+        RunLog.line(message)
+    }
+
+    private fun typeName(type: Int): String = when (type) {
+        AccessibilityEvent.TYPE_TOUCH_INTERACTION_START -> "碰到屏幕"
+        AccessibilityEvent.TYPE_VIEW_CLICKED -> "点击"
+        AccessibilityEvent.TYPE_VIEW_LONG_CLICKED -> "长按"
+        AccessibilityEvent.TYPE_VIEW_TEXT_CHANGED -> "输入"
+        else -> type.toString()
+    }
+
+    private fun shortPkg(pkgName: String): String = pkgName.substringAfterLast('.').take(24)
 }
