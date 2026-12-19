@@ -82,6 +82,7 @@ class MainActivity : AppCompatActivity() {
         findViewById<View>(R.id.btn_pick).setOnClickListener { pickDay() }
         findViewById<View>(R.id.btn_share).setOnClickListener { share() }
         findViewById<View>(R.id.btn_toggle).setOnClickListener { toggle() }
+        findViewById<View>(R.id.btn_apps).setOnClickListener { pickApps() }
         findViewById<View>(R.id.btn_usage).setOnClickListener { open(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS)) }
         findViewById<View>(R.id.btn_a11y).setOnClickListener { open(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
         findViewById<View>(R.id.btn_play).setOnClickListener { open(Intent("android.settings.ACTION_NOTIFICATION_LISTENER_SETTINGS")) }
@@ -432,7 +433,7 @@ class MainActivity : AppCompatActivity() {
     private fun confirmClear() {
         MaterialAlertDialogBuilder(this)
             .setTitle("清空这台手机上的记录？")
-            .setMessage("轨迹和已经生成的简报都会删掉，不能恢复。")
+            .setMessage("轨迹和已经生成的简报都会删掉，不能恢复。记录过的应用名单会留着。")
             .setNegativeButton("取消", null)
             .setPositiveButton("清空") { _, _ ->
                 Store.clearBlocking()
@@ -440,6 +441,55 @@ class MainActivity : AppCompatActivity() {
                 currentBody = ""
                 reload()
             }
+            .show()
+    }
+
+    private fun pickApps() {
+        val apps = Store.knownApps()
+        if (apps.isEmpty()) {
+            toast("还没有记录过应用。用过的应用会出现在这里。")
+            return
+        }
+        val pad = (16 * resources.displayMetrics.density).toInt()
+        val box = android.widget.ScrollView(this)
+        val col = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(pad, pad / 2, pad, pad / 2)
+        }
+        box.addView(col)
+        val note = TextView(this).apply {
+            text = "打开的会记界面内容。关掉的不再记文字、点击和输入。"
+            setTextColor(getColor(R.color.muted))
+            textSize = 13f
+            setPadding(0, 0, 0, pad)
+        }
+        col.addView(note)
+        for (app in apps) {
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(0, pad / 3, 0, pad / 3)
+            }
+            val name = TextView(this).apply {
+                text = app.label
+                textSize = 15f
+                setTextColor(getColor(R.color.fg))
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            }
+            val sw = MaterialSwitch(this).apply {
+                isChecked = app.allow
+                setOnCheckedChangeListener { _, checked -> Store.setContentAllowed(app.pkg, checked) }
+            }
+            row.addView(name)
+            row.addView(sw)
+            col.addView(row)
+        }
+        val maxH = (resources.displayMetrics.heightPixels * 0.62f).toInt()
+        box.layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, maxH)
+        MaterialAlertDialogBuilder(this)
+            .setTitle("纳入屏幕记录的应用")
+            .setView(box)
+            .setPositiveButton("完成", null)
             .show()
     }
 

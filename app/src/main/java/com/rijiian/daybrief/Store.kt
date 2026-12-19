@@ -14,10 +14,14 @@ data class BriefRow(
     val body: String,
 )
 
+data class KnownApp(val pkg: String, val label: String, val allow: Boolean)
+
 object Store {
     private lateinit var helper: Db
     private val exec = Executors.newSingleThreadExecutor()
     private val seen = HashMap<String, Long>()
+    private val blocked = HashSet<String>()
+    private val contentKinds = setOf("read", "click", "type", "search", "window", "media")
     @Volatile private var ready = false
 
     fun init(ctx: Context) {
@@ -25,19 +29,26 @@ object Store {
         synchronized(this) {
             if (ready) return
             helper = Db(ctx.applicationContext)
+            loadBlocked()
             ready = true
         }
     }
 
     fun insertAsync(e: Ev) {
         if (!ready) return
-        exec.execute { insertDedup(e) }
+        exec.execute {
+            if (shouldRemember(e)) remember(e)
+            if (e.kind in contentKinds && e.pkg in blocked) return@execute
+            insertDedup(e)
+        }
     }
 
     /** 同一屏只留一条，停留变长时用新的秒数换掉旧记录。 */
     fun replaceDwell(e: Ev) {
         if (!ready) return
         exec.execute {
+            if (shouldRemember(e)) remember(e)
+            if (e.pkg in blocked) return@execute
             val db = helper.writableDatabase
             db.delete(
                 "events",
@@ -67,11 +78,14 @@ object Store {
         val out = ArrayList<Ev>(c.count.coerceAtLeast(0))
         c.use {
             while (it.moveToNext()) {
+                val kind = it.getString(1) ?: ""
+                val pkg = it.getString(2) ?: ""
+                if (kind in contentKinds && pkg in blocked) continue
                 out.add(
                     Ev(
                         it.getLong(0),
-                        it.getString(1) ?: "",
-                        it.getString(2) ?: "",
+                        kind,
+                        pkg,
                         it.getString(3) ?: "",
                         it.getString(4) ?: "",
                         it.getString(5) ?: "",
@@ -126,6 +140,35 @@ object Store {
         Unit
     }
 
+    fun knownApps(): List<KnownApp> = call {
+        val c = helper.readableDatabase.query(
+            "known_apps",
+            arrayOf("pkg", "label", "allow"),
+            null,
+            null,
+            null,
+            null,
+            "label COLLATE NOCASE ASC",
+        )
+        val out = ArrayList<KnownApp>()
+        c.use {
+            while (it.moveToNext()) {
+                val pkg = it.getString(0) ?: continue
+                if (pkg.isBlank() || Apps.isIgnored(pkg)) continue
+                val label = it.getString(1)?.takeIf { name -> name.isNotBlank() } ?: pkg.substringAfterLast('.')
+                out.add(KnownApp(pkg, label, it.getInt(2) != 0))
+            }
+        }
+        out.sortedBy { it.label.lowercase() }
+    }
+
+    fun setContentAllowed(pkg: String, allow: Boolean) = call {
+        val cv = ContentValues().apply { put("allow", if (allow) 1 else 0) }
+        helper.writableDatabase.update("known_apps", cv, "pkg=?", arrayOf(pkg))
+        if (allow) blocked.remove(pkg) else blocked.add(pkg)
+        Unit
+    }
+
     fun clearBlocking() = call {
         val db = helper.writableDatabase
         db.delete("events", null, null)
@@ -170,9 +213,37 @@ object Store {
         helper.writableDatabase.insert("events", null, cv)
     }
 
+    private fun shouldRemember(e: Ev): Boolean = e.pkg.isNotBlank() && !Apps.isIgnored(e.pkg)
+
+    private fun remember(e: Ev) {
+        val db = helper.writableDatabase
+        val label = e.label.ifBlank { e.pkg.substringAfterLast('.') }
+        val cv = ContentValues().apply {
+            put("pkg", e.pkg)
+            put("label", label)
+            put("allow", 1)
+            put("seen_at", e.ts)
+        }
+        db.insertWithOnConflict("known_apps", null, cv, SQLiteDatabase.CONFLICT_IGNORE)
+        if (e.label.isNotBlank()) {
+            val rename = ContentValues().apply { put("label", e.label) }
+            db.update("known_apps", rename, "pkg=? AND label!=?", arrayOf(e.pkg, e.label))
+        }
+    }
+
+    private fun loadBlocked() {
+        val c = helper.readableDatabase.rawQuery("SELECT pkg FROM known_apps WHERE allow=0", null)
+        c.use {
+            while (it.moveToNext()) {
+                val pkg = it.getString(0) ?: continue
+                if (pkg.isNotBlank()) blocked.add(pkg)
+            }
+        }
+    }
+
     private fun <T> call(block: () -> T): T = exec.submit(Callable { block() }).get()
 
-    private class Db(ctx: Context) : SQLiteOpenHelper(ctx, "rijiian.db", null, 1) {
+    private class Db(ctx: Context) : SQLiteOpenHelper(ctx, "rijiian.db", null, 2) {
         override fun onCreate(db: SQLiteDatabase) {
             db.execSQL(
                 """
@@ -198,8 +269,48 @@ object Store {
                 )
                 """.trimIndent(),
             )
+            createKnown(db)
         }
 
-        override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) = Unit
+        override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
+            if (oldVersion < 2) {
+                createKnown(db)
+                seedKnown(db)
+            }
+        }
+
+        private fun createKnown(db: SQLiteDatabase) {
+            db.execSQL(
+                """
+                CREATE TABLE IF NOT EXISTS known_apps (
+                  pkg TEXT PRIMARY KEY,
+                  label TEXT NOT NULL DEFAULT '',
+                  allow INTEGER NOT NULL DEFAULT 1,
+                  seen_at INTEGER NOT NULL
+                )
+                """.trimIndent(),
+            )
+        }
+
+        private fun seedKnown(db: SQLiteDatabase) {
+            val c = db.rawQuery(
+                "SELECT pkg, label, ts FROM events WHERE pkg!='' ORDER BY ts DESC",
+                null,
+            )
+            val done = HashSet<String>()
+            c.use {
+                while (it.moveToNext()) {
+                    val pkg = it.getString(0) ?: continue
+                    if (!done.add(pkg) || Apps.isIgnored(pkg)) continue
+                    val cv = ContentValues().apply {
+                        put("pkg", pkg)
+                        put("label", it.getString(1)?.takeIf { name -> name.isNotBlank() } ?: pkg.substringAfterLast('.'))
+                        put("allow", 1)
+                        put("seen_at", it.getLong(2))
+                    }
+                    db.insertWithOnConflict("known_apps", null, cv, SQLiteDatabase.CONFLICT_IGNORE)
+                }
+            }
+        }
     }
 }
