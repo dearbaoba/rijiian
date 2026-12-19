@@ -52,7 +52,7 @@ class AutoSwipe(private val service: AccessibilityService) {
         val eventPkg = event.packageName?.toString().orEmpty()
         when (event.eventType) {
             AccessibilityEvent.TYPE_VIEW_SCROLLED -> onScroll(event, eventPkg, now)
-            AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED -> if (isX(eventPkg)) onFeed(eventPkg, now)
+            AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED -> if (quiet(eventPkg)) onFeed(eventPkg, now)
             AccessibilityEvent.TYPE_TOUCH_INTERACTION_START,
             AccessibilityEvent.TYPE_VIEW_CLICKED,
             AccessibilityEvent.TYPE_VIEW_LONG_CLICKED,
@@ -69,7 +69,8 @@ class AutoSwipe(private val service: AccessibilityService) {
             if (dir < 0 && (eventPkg.isBlank() || eventPkg == pkg)) userStop("向下滑")
             return
         }
-        if (dir == 1 || (dir == 0 && isX(eventPkg))) arm(eventPkg, now)
+        if (quiet(eventPkg)) return
+        if (dir == 1) arm(eventPkg, now)
     }
 
     private fun userStop(why: String) {
@@ -86,7 +87,7 @@ class AutoSwipe(private val service: AccessibilityService) {
         if (running) return
         running = true
         Notif.swipeRunning = true
-        val where = if (isX(eventPkg)) "时间线" else if (video) "视频" else "文章"
+        val where = if (quiet(eventPkg)) "时间线" else if (video) "视频" else "文章"
         note("上滑开始 ${shortPkg(eventPkg)} $where")
         showStop()
         show("正在替你上滑，点下方「停止上滑」")
@@ -151,7 +152,7 @@ class AutoSwipe(private val service: AccessibilityService) {
         return 0
     }
 
-    /** X 不发送滚动事件。时间线顶部的句子被滑走、下面的句子升上来，才当作你向上滑了一次。 */
+    /** 不向系统报告滑动方向的应用（目前是 X）才看文字有没有被滑走。能上报的应用不走这里。 */
     private fun onFeed(eventPkg: String, now: Long) {
         if (now < ignoreUntil || now - feedAt < 700) return
         feedAt = now
@@ -216,9 +217,9 @@ class AutoSwipe(private val service: AccessibilityService) {
         return out
     }
 
-    private fun isX(pkgName: String): Boolean {
-        if (pkgName == "com.twitter.android" || pkgName.startsWith("com.twitter.")) return true
-        return pkgName == "com.x.android"
+    private fun quiet(pkgName: String): Boolean {
+        if (pkgName == "com.twitter.android" || pkgName.startsWith("com.twitter.") || pkgName == "com.x.android") return true
+        return false
     }
 
     private fun kindOf(pkgName: String): String? {

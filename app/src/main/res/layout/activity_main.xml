@@ -328,7 +328,7 @@
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
                         android:layout_marginTop="6dp"
-                        android:text="只在你选中的应用里生效。名单里只有浏览器、短视频、阅读和 X。你先向上滑一次，页面真的滚动之后才接着滑。正在滑时，屏幕下方和通知里都有「停止上滑」。点按、打字、下滑、返回或离开该应用也会停。不会接管触摸。"
+                        android:text="只在你选中的应用里生效。你先向上滑一次，页面真的动了才接着滑。能上报滑动的应用只看系统报上来的方向；X 这类不报告滑动的，才改看文字有没有被滑走。正在滑时，屏幕下方和通知里都有「停止上滑」。点按、打字、下滑、返回或离开该应用也会停。不会接管触摸。"
                         android:textColor="@color/muted"
                         android:textSize="13sp" />
 
