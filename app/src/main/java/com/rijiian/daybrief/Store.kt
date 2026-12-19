@@ -34,6 +34,28 @@ object Store {
         exec.execute { insertDedup(e) }
     }
 
+    /** 同一屏只留一条，停留变长时用新的秒数换掉旧记录。 */
+    fun replaceDwell(e: Ev) {
+        if (!ready) return
+        exec.execute {
+            val db = helper.writableDatabase
+            db.delete(
+                "events",
+                "kind=? AND pkg=? AND detail=? AND ts>?",
+                arrayOf("read", e.pkg, e.detail, (e.ts - 30 * 60_000).toString()),
+            )
+            val cv = ContentValues().apply {
+                put("ts", e.ts)
+                put("kind", e.kind)
+                put("pkg", e.pkg)
+                put("label", e.label)
+                put("title", e.title)
+                put("detail", e.detail)
+            }
+            db.insert("events", null, cv)
+        }
+    }
+
     fun events(from: Long, to: Long): List<Ev> = call {
         val c = helper.readableDatabase.query(
             "events",

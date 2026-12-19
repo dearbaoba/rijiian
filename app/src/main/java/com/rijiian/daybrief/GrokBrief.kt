@@ -31,8 +31,8 @@ object GrokBrief {
             写成一份中文简报，遵守这些规则：
             1. 先把同一件事并成一个主题。主题可以是一篇文章、一段聊天、一条视频、一次搜索，或他写下的一件事。不要按应用名罗列，不要写用了多久。
             2. 主题按它第一次出现的时间排列。每个主题用一行小标题，小标题里写上大致时间。
-            3. 小标题下面用一段话，按时间把这件事说完：先看到什么，后来又出现什么，他写下或发出了什么。抓住谁、什么事、最有分量的一句原话、文章或视频到底在讲什么。
-            4. 只写材料里有的。看不懂的碎片丢掉，不要编，不要把按钮和广告写成生活。
+            3. 小标题下面用一段话，按时间把这件事说完：先看到什么，后来又出现什么，他写下或发出了什么。抓住谁、什么事、最有分量的一句原话、文章或视频到底在讲什么。材料里的「停留N秒」是他在这一屏停了多久，停得越久越说明他在意，优先写这些；只有一两秒的扫过可以不写。
+            4. 只写材料里有的。看不懂的碎片、广告和「跳过」丢掉，不要编。
             5. 密码、验证码、银行卡号不要出现。
             6. 不要用项目符号，不要写「第1条」。主题之间空一行。
             7. 最后单独一行，以「如果只留一句：」开头，只留今天最值得记住的一件事。
@@ -49,7 +49,7 @@ object GrokBrief {
 
     private class Packed(val text: String, val raw: Int, val kept: Int)
 
-    private class Line(val ts: Long, val label: String, val kind: String, var text: String)
+    private class Line(val ts: Long, val label: String, val kind: String, var text: String, val dwell: Int)
 
     private val chrome = setOf(
         "首页", "发现", "推荐", "消息", "我的", "关注", "朋友", "取消", "确定", "返回", "分享",
@@ -67,6 +67,9 @@ object GrokBrief {
                 .trim()
             if (rawText.isEmpty()) continue
             raw++
+            if (e.kind == "read" && rawText.contains("广告") && rawText.contains("跳过")) continue
+            val dwell = if (e.kind == "read") e.title.toIntOrNull() ?: 0 else 0
+            if (e.kind == "read" && dwell in 1..2) continue
             val text = clean(e.kind, rawText, e.label) ?: continue
             val recent = lines.lastOrNull { it.label == (e.label.ifBlank { "手机" }) && e.ts - it.ts < 20 * 60_000 }
             if (recent != null && sameMatter(recent.text, text)) {
@@ -74,11 +77,12 @@ object GrokBrief {
                 continue
             }
             if (lines.any { it.text == text }) continue
-            lines.add(Line(e.ts, e.label.ifBlank { "手机" }, e.kind, text))
+            lines.add(Line(e.ts, e.label.ifBlank { "手机" }, e.kind, text, dwell))
         }
         val chosen = if (lines.sumOf { it.text.length } > 7_000) trim(lines) else lines
         val body = chosen.sortedBy { it.ts }.joinToString("\n") {
-            "${hm(it.ts)} ${tag(it.kind)} ${it.label} ${it.text}"
+            val stay = if (it.dwell > 0) " 停留${it.dwell}秒" else ""
+            "${hm(it.ts)} ${tag(it.kind)} ${it.label}$stay ${it.text}"
         }
         return Packed(body, raw, chosen.size)
     }
@@ -126,6 +130,12 @@ object GrokBrief {
         n += line.text.count { it.code in 0x4E00..0x9FFF }.coerceAtMost(80) / 4
         if (line.text.any { it in "，。？！；：" }) n += 8
         if (line.text.length in 16..120) n += 6
+        n += when {
+            line.dwell >= 25 -> 32
+            line.dwell >= 10 -> 18
+            line.dwell >= 5 -> 8
+            else -> 0
+        }
         return n
     }
 

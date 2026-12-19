@@ -30,6 +30,13 @@ class DayAccessibilityService : AccessibilityService() {
     private var lastSampleAt = 0L
     private var lastSamplePkg = ""
     private var lastPassage = ""
+    private var heldText = ""
+    private var heldPkg = ""
+    private var heldLabel = ""
+    private var heldSince = 0L
+    private var heldSavedSec = 0
+    private var lastAdTry = 0L
+    private var suppressClickUntil = 0L
     private val typeText = HashMap<String, String>()
     private val typeFlush = HashMap<String, Runnable>()
     private var searchTask: Runnable? = null
@@ -57,6 +64,7 @@ class DayAccessibilityService : AccessibilityService() {
         val filter = IntentFilter(Intent.ACTION_SCREEN_OFF)
         val rx = object : BroadcastReceiver() {
             override fun onReceive(context: Context?, intent: Intent?) {
+                flushHeld(System.currentTimeMillis())
                 swipe.stop()
             }
         }
@@ -70,6 +78,7 @@ class DayAccessibilityService : AccessibilityService() {
     }
 
     override fun onDestroy() {
+        flushHeld(System.currentTimeMillis())
         swipe.stop()
         screenReceiver?.let {
             try {
@@ -92,6 +101,8 @@ class DayAccessibilityService : AccessibilityService() {
                 return
             }
             swipe.onEvent(event)
+            val pkgNow = event.packageName?.toString().orEmpty()
+            if (pkgNow.isNotBlank()) maybeSkipAd(pkgNow)
             when (event.eventType) {
                 AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED -> onWindow(event)
                 AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED -> {
@@ -115,6 +126,7 @@ class DayAccessibilityService : AccessibilityService() {
     private fun onWindow(event: AccessibilityEvent) {
         val pkg = event.packageName?.toString() ?: return
         if (Apps.isIgnored(pkg)) {
+            flushHeld(System.currentTimeMillis())
             if (pkg != lastPkg) {
                 lastPkg = pkg
                 Store.insertAsync(Ev(System.currentTimeMillis(), "fg", pkg, "桌面", "", ""))
@@ -141,6 +153,7 @@ class DayAccessibilityService : AccessibilityService() {
         if (now - lastClickAt < 700) return
         val raw = event.text?.mapNotNull { it?.toString() }?.joinToString("")?.trim().orEmpty()
             .ifEmpty { event.contentDescription?.toString()?.trim().orEmpty() }
+        if (now < suppressClickUntil && raw.contains("跳过")) return
         if (raw.length !in 1..16) return
         if (Redact.sensitive(false, raw)) return
         if (raw.all { it.isDigit() }) return
@@ -207,7 +220,7 @@ class DayAccessibilityService : AccessibilityService() {
     private fun sample(pkg: String) {
         if (Apps.isIgnored(pkg)) return
         val now = System.currentTimeMillis()
-        if (pkg == lastSamplePkg && now - lastSampleAt < 4_000) return
+        if (pkg == lastSamplePkg && now - lastSampleAt < 1_500) return
         val root = rootInActiveWindow ?: return
         val active = root.packageName?.toString().orEmpty()
         if (active.isNotBlank() && active != pkg) {
@@ -230,9 +243,112 @@ class DayAccessibilityService : AccessibilityService() {
             } catch (_: Exception) {
             }
         }
-        if (text.length < 2 || sameScreen(lastPassage, text)) return
+        if (text.length < 2) return
+        if (isSplashAd(text)) {
+            flushHeld(now)
+            return
+        }
+        if (heldText.isNotEmpty() && heldPkg == pkg && sameScreen(heldText, text)) {
+            val sec = ((now - heldSince) / 1000L).toInt().coerceAtLeast(1)
+            if (sec >= 3 && sec - heldSavedSec >= 5) {
+                heldSavedSec = sec
+                Store.replaceDwell(Ev(heldSince, "read", heldPkg, heldLabel, sec.toString(), heldText))
+            }
+            return
+        }
+        flushHeld(now)
+        heldText = text
+        heldPkg = pkg
+        heldLabel = label
+        heldSince = now
+        heldSavedSec = 0
         lastPassage = text
-        Store.insertAsync(Ev(System.currentTimeMillis(), "read", pkg, label, "", text))
+    }
+
+    private fun flushHeld(now: Long) {
+        if (heldText.length < 2 || heldSince <= 0L) {
+            heldText = ""
+            heldSince = 0L
+            return
+        }
+        val sec = ((now - heldSince) / 1000L).toInt().coerceIn(1, 3_600)
+        Store.replaceDwell(Ev(heldSince, "read", heldPkg, heldLabel, sec.toString(), heldText))
+        heldText = ""
+        heldSince = 0L
+        heldSavedSec = 0
+    }
+
+    private fun isSplashAd(text: String): Boolean {
+        return text.contains("广告") && text.contains("跳过")
+    }
+
+    private fun maybeSkipAd(pkg: String) {
+        if (pkg != "com.tencent.mm") return
+        val now = System.currentTimeMillis()
+        if (now - lastAdTry < 700) return
+        lastAdTry = now
+        val root = rootInActiveWindow ?: return
+        var skip: AccessibilityNodeInfo? = null
+        try {
+            if (root.packageName?.toString() != "com.tencent.mm") return
+            var sawAd = false
+            var seen = 0
+            fun walk(node: AccessibilityNodeInfo?, depth: Int) {
+                if (node == null || depth > 16 || seen > 360 || (sawAd && skip != null)) return
+                seen++
+                val raw = node.text?.toString()?.trim().orEmpty().ifEmpty {
+                    node.contentDescription?.toString()?.trim().orEmpty()
+                }
+                if (raw == "广告") sawAd = true
+                if (skip == null && raw.length <= 4 && (raw == "跳过" || raw.matches(Regex("跳过\\d{0,2}")))) {
+                    skip = AccessibilityNodeInfo.obtain(node)
+                }
+                val n = minOf(node.childCount, 20)
+                for (i in 0 until n) {
+                    val c = node.getChild(i) ?: continue
+                    try {
+                        walk(c, depth + 1)
+                    } finally {
+                        try {
+                            c.recycle()
+                        } catch (_: Exception) {
+                        }
+                    }
+                }
+            }
+            walk(root, 0)
+            if (sawAd && skip != null && clickNode(skip!!)) {
+                suppressClickUntil = now + 1_500
+            }
+        } catch (_: Exception) {
+        } finally {
+            try {
+                skip?.recycle()
+            } catch (_: Exception) {
+            }
+            try {
+                root.recycle()
+            } catch (_: Exception) {
+            }
+        }
+    }
+
+    private fun clickNode(node: AccessibilityNodeInfo): Boolean {
+        if (node.isClickable && node.performAction(AccessibilityNodeInfo.ACTION_CLICK)) return true
+        var parent = node.parent
+        var hops = 0
+        while (parent != null && hops < 5) {
+            val ok = parent.isClickable && parent.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+            val next = if (ok) null else parent.parent
+            try {
+                parent.recycle()
+            } catch (_: Exception) {
+            }
+            if (ok) return true
+            parent = next
+            hops++
+        }
+        return false
     }
 
     private fun harvest(root: AccessibilityNodeInfo, chat: Boolean): String {
