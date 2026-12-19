@@ -233,6 +233,14 @@ class Prefs(ctx: Context) {
         get() = p.getBoolean("autoswipe", false)
         set(v) { p.edit().putBoolean("autoswipe", v).apply() }
 
+    var swipeGapSec: Int
+        get() = p.getInt("swipe_gap", 5).coerceIn(1, 15)
+        set(v) { p.edit().putInt("swipe_gap", v.coerceIn(1, 15)).apply() }
+
+    var swipeStepPct: Int
+        get() = p.getInt("swipe_step", 20).coerceIn(8, 45)
+        set(v) { p.edit().putInt("swipe_step", v.coerceIn(8, 45)).apply() }
+
     var grokKey: String
         get() = p.getString("grok_key", "") ?: ""
         set(v) { p.edit().putString("grok_key", v.trim()).apply() }

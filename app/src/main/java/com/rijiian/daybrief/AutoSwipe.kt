@@ -7,7 +7,6 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.view.accessibility.AccessibilityEvent
-import kotlin.random.Random
 
 /** 你先向上滑，才接着滑。点屏幕、下滑、返回或离开当前应用就停。 */
 class AutoSwipe(private val service: AccessibilityService) {
@@ -95,22 +94,23 @@ class AutoSwipe(private val service: AccessibilityService) {
     }
 
     private fun schedule() {
-        val delay = if (video) Random.nextLong(2800, 7600) else Random.nextLong(4500, 11000)
-        handler.postDelayed(next, delay)
+        val sec = Prefs(service).swipeGapSec.coerceIn(1, 15)
+        handler.postDelayed(next, sec * 1000L)
     }
 
     private fun swipe(): Boolean {
         val dm = service.resources.displayMetrics
         val x = dm.widthPixels * 0.5f
         val h = dm.heightPixels.toFloat()
-        val y0 = h * 0.64f
-        val y1 = h * if (video) 0.39f else 0.52f
-        val duration = if (video) 260L else 380L
+        val step = Prefs(service).swipeStepPct.coerceIn(8, 45) / 100f
+        val y0 = h * 0.75f
+        val y1 = (y0 - h * step).coerceAtLeast(h * 0.08f)
+        val duration = (220L + (step * 1000L).toLong()).coerceIn(220L, 700L)
         val path = Path().apply {
             moveTo(x, y0)
             lineTo(x, y1)
         }
-        ignoreUntil = System.currentTimeMillis() + duration + 1_200
+        ignoreUntil = System.currentTimeMillis() + duration + 500
         val gesture = GestureDescription.Builder()
             .addStroke(GestureDescription.StrokeDescription(path, 0, duration))
             .build()

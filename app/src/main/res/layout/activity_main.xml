@@ -312,7 +312,50 @@
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
                         android:layout_marginTop="6dp"
-                        android:text="只在浏览器、短视频和阅读应用里生效。你先向上滑一次，页面真的滚动之后，日笺才隔几秒再滑一下。点按、打字、下滑、灭屏或离开该应用就停。不会接管触摸。"
+                        android:text="只在浏览器、短视频和阅读应用里生效。你先向上滑一次，页面真的滚动之后，日笺才按下面的间隔再滑一下。点按、打字、下滑、灭屏或离开该应用就停。不会接管触摸。"
+                        android:textColor="@color/muted"
+                        android:textSize="13sp" />
+
+                    <TextView
+                        android:id="@+id/swipe_gap_label"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="14dp"
+                        android:text="间隔 5 秒"
+                        android:textColor="@color/fg"
+                        android:textSize="14sp" />
+
+                    <com.google.android.material.slider.Slider
+                        android:id="@+id/swipe_gap"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:stepSize="1"
+                        android:value="5"
+                        android:valueFrom="1"
+                        android:valueTo="15" />
+
+                    <TextView
+                        android:id="@+id/swipe_step_label"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="4dp"
+                        android:text="步长 20%"
+                        android:textColor="@color/fg"
+                        android:textSize="14sp" />
+
+                    <com.google.android.material.slider.Slider
+                        android:id="@+id/swipe_step"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:stepSize="1"
+                        android:value="20"
+                        android:valueFrom="8"
+                        android:valueTo="45" />
+
+                    <TextView
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:text="间隔是两次上滑之间等几秒。步长是每次滑过屏幕高度的比例，越大滑得越远。"
                         android:textColor="@color/muted"
                         android:textSize="13sp" />
 

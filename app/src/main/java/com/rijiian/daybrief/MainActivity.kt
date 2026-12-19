@@ -23,6 +23,7 @@ import androidx.recyclerview.widget.RecyclerView
 import com.google.android.material.button.MaterialButton
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.materialswitch.MaterialSwitch
+import com.google.android.material.slider.Slider
 
 class MainActivity : AppCompatActivity() {
     private val prefs by lazy { Prefs(this) }
@@ -323,6 +324,26 @@ class MainActivity : AppCompatActivity() {
         sw.setOnCheckedChangeListener(null)
         sw.isChecked = prefs.autoSwipe
         sw.setOnCheckedChangeListener { _, checked -> prefs.autoSwipe = checked }
+        val gap = findViewById<Slider>(R.id.swipe_gap)
+        val gapLabel = findViewById<TextView>(R.id.swipe_gap_label)
+        gap.value = prefs.swipeGapSec.toFloat()
+        gapLabel.text = "间隔 ${prefs.swipeGapSec} 秒"
+        gap.clearOnChangeListeners()
+        gap.addOnChangeListener { _, value, fromUser ->
+            val sec = value.toInt().coerceIn(1, 15)
+            gapLabel.text = "间隔 $sec 秒"
+            if (fromUser) prefs.swipeGapSec = sec
+        }
+        val step = findViewById<Slider>(R.id.swipe_step)
+        val stepLabel = findViewById<TextView>(R.id.swipe_step_label)
+        step.value = prefs.swipeStepPct.toFloat()
+        stepLabel.text = "步长 ${prefs.swipeStepPct}%"
+        step.clearOnChangeListeners()
+        step.addOnChangeListener { _, value, fromUser ->
+            val pct = value.toInt().coerceIn(8, 45)
+            stepLabel.text = "步长 $pct%"
+            if (fromUser) prefs.swipeStepPct = pct
+        }
     }
 
     private fun mark(name: String, ok: Boolean, why: String): String {
