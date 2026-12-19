@@ -1,12 +1,18 @@
 package com.rijiian.daybrief
 
+import okhttp3.Call
+import okhttp3.EventListener
+import okhttp3.Handshake
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Protocol
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import okhttp3.Response
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.IOException
+import java.net.InetAddress
 import java.util.Calendar
 import java.util.concurrent.TimeUnit
 
@@ -164,6 +170,7 @@ object GrokBrief {
                     .put(JSONObject().put("role", "user").put("content", user)),
             )
         step("第 3 步 · 正在提交\n地址 https://api.grok.com/v1/responses\n模型 grok-4.7\n使用 HTTP/1.1，材料已发出，正在等回应。")
+        RunLog.line("提交 responses 材料 ${user.length} 字 密钥长度 ${key.trim().length} 是xai密钥 ${key.trim().startsWith("xai-")}")
         val first = request("https://api.grok.com/v1/responses", key, responses, step)
         step("第 3 步 · 第一处回应\nHTTP ${first.code}\n${preview(first.body)}")
         if (first.code in 200..299) {
@@ -200,24 +207,73 @@ object GrokBrief {
 
     private fun request(url: String, key: String, payload: JSONObject, step: (String) -> Unit): Reply {
         var last = Reply(0, "网络失败")
+        val bytes = payload.toString().toByteArray(Charsets.UTF_8)
         repeat(2) { attempt ->
             if (attempt > 0) step("第 3 步 · 再试一次\n上次连接被中途断开，正在重发。")
+            val started = System.currentTimeMillis()
+            RunLog.line("请求 第${attempt + 1}次 $url 正文 ${bytes.size} 字节")
             val req = Request.Builder()
                 .url(url)
                 .header("Authorization", "Bearer $key")
                 .header("Accept", "application/json")
-                .header("User-Agent", "Rijian/1.0.16")
-                .post(payload.toString().toRequestBody(jsonType))
+                .header("User-Agent", "Rijian/1.0.20")
+                .post(bytes.toRequestBody(jsonType))
                 .build()
+            val client = http.newBuilder().eventListener(NetTrace(url)).build()
             try {
-                http.newCall(req).execute().use { resp ->
-                    return Reply(resp.code, resp.body?.string().orEmpty())
+                client.newCall(req).execute().use { resp ->
+                    val body = resp.body?.string().orEmpty()
+                    val cost = System.currentTimeMillis() - started
+                    RunLog.line("收到 HTTP ${resp.code} ${resp.protocol} ${cost}ms 正文 ${body.length} 字节")
+                    if (resp.code !in 200..299) {
+                        RunLog.line("错误正文 ${body.replace("\n", " ").take(240)}")
+                    }
+                    return Reply(resp.code, body)
                 }
             } catch (e: Exception) {
+                val cost = System.currentTimeMillis() - started
                 last = Reply(0, e.message ?: "网络失败")
+                RunLog.line("失败 ${cost}ms ${RunLog.chain(e)}")
             }
         }
         return last
+    }
+
+    private class NetTrace(private val url: String) : EventListener() {
+        private val started = System.nanoTime()
+
+        private fun ms() = (System.nanoTime() - started) / 1_000_000
+
+        override fun dnsEnd(call: Call, domainName: String, inetAddressList: List<InetAddress>) {
+            val ips = inetAddressList.joinToString { it.hostAddress ?: "?" }
+            RunLog.line("dns ${ms()}ms $domainName -> $ips")
+        }
+
+        override fun connectFailed(call: Call, inetSocketAddress: java.net.InetSocketAddress, proxy: java.net.Proxy, protocol: Protocol?, ioe: IOException) {
+            RunLog.line("连接失败 ${ms()}ms ${inetSocketAddress.address?.hostAddress}:${inetSocketAddress.port} 代理 ${proxy.type()} ${RunLog.chain(ioe)}")
+        }
+
+        override fun secureConnectEnd(call: Call, handshake: Handshake?) {
+            if (handshake == null) return
+            RunLog.line("tls ${ms()}ms ${handshake.tlsVersion} ${handshake.cipherSuite}")
+        }
+
+        override fun responseHeadersEnd(call: Call, response: Response) {
+            RunLog.line(
+                "响应头 ${ms()}ms HTTP ${response.code} ${response.protocol} " +
+                    "server=${response.header("server")} " +
+                    "length=${response.header("content-length")} " +
+                    "type=${response.header("content-type")}",
+            )
+        }
+
+        override fun responseFailed(call: Call, ioe: IOException) {
+            RunLog.line("读回应失败 ${ms()}ms $url ${RunLog.chain(ioe)}")
+        }
+
+        override fun callFailed(call: Call, ioe: IOException) {
+            RunLog.line("整次失败 ${ms()}ms $url ${RunLog.chain(ioe)}")
+        }
     }
 
     private fun pullResponses(body: String): String {

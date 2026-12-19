@@ -15,6 +15,7 @@ object Briefings {
         step("第 1 步 · 读取记录\n读到 ${events.size} 条。")
         val local = BriefingEngine.compose(events, anchor)
         val key = Prefs(ctx).grokKey.trim()
+        RunLog.line("生成 ${day} 记录 ${events.size} 条 网络 ${RunLog.network(ctx)}")
         if (key.isEmpty()) {
             step("没有 API 密钥，不往外提交。下面是手机本地写成的结果。\n\n${local.body}")
             Store.saveBrief(day, now, local.screenMin, local.body)
@@ -30,6 +31,7 @@ object Briefings {
             Made(composed, null)
         } catch (e: Exception) {
             val why = e.message ?: "Grok 没有写成"
+            RunLog.line("生成中断 ${RunLog.chain(e)}")
             step("没有写成\n$why\n已改用手机本地的简报。\n\n${local.body}")
             Store.saveBrief(day, now, local.screenMin, local.body)
             Made(local, "$why。已改用手机本地的简报。")

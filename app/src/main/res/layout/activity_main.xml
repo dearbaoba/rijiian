@@ -470,6 +470,16 @@
                         app:strokeColor="@color/line" />
 
                     <com.google.android.material.button.MaterialButton
+                        android:id="@+id/btn_log"
+                        style="@style/Widget.Material3.Button.OutlinedButton"
+                        android:layout_width="match_parent"
+                        android:layout_height="44dp"
+                        android:layout_marginTop="8dp"
+                        android:text="导出运行日志"
+                        android:textColor="@color/fg"
+                        app:strokeColor="@color/line" />
+
+                    <com.google.android.material.button.MaterialButton
                         android:id="@+id/btn_clear"
                         style="@style/Widget.Material3.Button.OutlinedButton"
                         android:layout_width="match_parent"

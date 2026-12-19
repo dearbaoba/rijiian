@@ -90,6 +90,7 @@ class MainActivity : AppCompatActivity() {
             open(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName")))
         }
         findViewById<View>(R.id.btn_clear).setOnClickListener { confirmClear() }
+        findViewById<View>(R.id.btn_log).setOnClickListener { exportLog() }
 
         if (!prefs.introDone) findViewById<View>(R.id.intro).visibility = View.VISIBLE
         findViewById<TextView>(R.id.header_date).text = Times.dateLabel(System.currentTimeMillis())
@@ -376,6 +377,23 @@ class MainActivity : AppCompatActivity() {
         }
         MonitorService.generate(this, day)
         toast("已在后台写 ${Times.prettyDay(day)}，可以先离开")
+    }
+
+    private fun exportLog() {
+        val body = RunLog.text().ifBlank { "还没有运行日志。先生成一次简报再导出。" }
+        val dir = java.io.File(cacheDir, "logs")
+        dir.mkdirs()
+        val file = java.io.File(dir, "rijiian-log.txt")
+        file.writeText(body)
+        val uri = androidx.core.content.FileProvider.getUriForFile(this, "com.rijiian.daybrief.files", file)
+        val send = Intent(Intent.ACTION_SEND).apply {
+            type = "text/plain"
+            putExtra(Intent.EXTRA_STREAM, uri)
+            putExtra(Intent.EXTRA_SUBJECT, "日笺运行日志")
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            clipData = android.content.ClipData.newRawUri("log", uri)
+        }
+        startActivity(Intent.createChooser(send, "导出运行日志"))
     }
 
     private fun share() {
