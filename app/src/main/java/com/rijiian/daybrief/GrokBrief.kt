@@ -7,6 +7,7 @@ import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Protocol
 import okhttp3.Request
+import okhttp3.MultipartBody
 import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
 import org.json.JSONArray
@@ -31,21 +32,23 @@ object GrokBrief {
         step("第 1 步 · 筛选材料\n原始 ${packed.raw} 条。去掉按钮、重复滚动和过短的碎片后，留下 ${packed.kept} 条、${packed.text.length} 个字。")
         if (packed.text.length < 30) throw IllegalStateException("这一天筛完后没有值得提交的内容")
         val date = Times.dateLabel(now)
+        val day = Times.dayKey(now)
         val system = """
-            你是这个人的日记编辑。材料是他当天手机上筛过的文字，每行以时间开头，并标了「看到」「写下」「搜索」「在播」或「打开」。这些已经去掉了按钮和重复，但仍然可能有碎片。
+            你是这个人的日记编辑。材料在附件文本里，每行以时间开头，并标了「看到」「写下」「搜索」「在播」或「打开」。这些已经去掉了按钮和重复，但仍然可能有碎片。
 
             写成一份中文简报，遵守这些规则：
             1. 先把同一件事并成一个主题。主题可以是一篇文章、一段聊天、一条视频、一次搜索，或他写下的一件事。不要按应用名罗列，不要写用了多久。
             2. 主题按它第一次出现的时间排列。每个主题用一行小标题，小标题里写上大致时间。
             3. 小标题下面用一段话，按时间把这件事说完：先看到什么，后来又出现什么，他写下或发出了什么。抓住谁、什么事、最有分量的一句原话、文章或视频到底在讲什么。材料里的「停留N秒」是他在这一屏停了多久，停得越久越说明他在意，优先写这些；只有一两秒的扫过可以不写。
-            4. 只写材料里有的。看不懂的碎片、广告和「跳过」丢掉，不要编。
+            4. 只写附件里有的。看不懂的碎片、广告和「跳过」丢掉，不要编。附件很长也要看完，不要只写开头。
             5. 密码、验证码、银行卡号不要出现。
             6. 不要用项目符号，不要写「第1条」。主题之间空一行。
             7. 最后单独一行，以「如果只留一句：」开头，只留今天最值得记住的一件事。
         """.trimIndent()
-        val user = "日期：$date\n\n下面是筛过的材料。请按要求归纳。\n\n${packed.text}"
-        step("第 2 步 · 提交的内容\n$user")
-        val text = call(key.trim(), system, user, step).trim()
+        val prompt = "日期：$date\n\n附件是这一天初筛后的全部材料，文件名 rijiian-$day.txt，已按时间排好。请按要求归纳，不要漏掉后半段。"
+        val head = packed.text.take(800)
+        step("第 2 步 · 打包文件\nrijiian-$day.txt\n${packed.kept} 条，${packed.text.length} 字。不再截成短材料。\n\n提示词：\n$prompt\n\n文件开头：\n$head")
+        val text = call(key.trim(), system, prompt, packed.text, "rijiian-$day.txt", step).trim()
         if (text.length < 20) throw IllegalStateException("Grok 没有返回正文")
         val body = if (text.startsWith("日笺")) text else "日笺 · $date\n\n$text"
         val done = if (body.contains("由 Grok")) body else "$body\n\n—— 由 Grok 根据这台手机上的记录写成"
@@ -85,12 +88,11 @@ object GrokBrief {
             if (lines.any { it.text == text }) continue
             lines.add(Line(e.ts, e.label.ifBlank { "手机" }, e.kind, text, dwell))
         }
-        val chosen = if (lines.sumOf { it.text.length } > 7_000) trim(lines) else lines
-        val body = chosen.sortedBy { it.ts }.joinToString("\n") {
+        val body = lines.sortedBy { it.ts }.joinToString("\n") {
             val stay = if (it.dwell > 0) " 停留${it.dwell}秒" else ""
             "${hm(it.ts)} ${tag(it.kind)} ${it.label}$stay ${it.text}"
         }
-        return Packed(body, raw, chosen.size)
+        return Packed(body, raw, lines.size)
     }
 
     private fun clean(kind: String, text: String, label: String): String? {
@@ -101,8 +103,7 @@ object GrokBrief {
         if (kind != "media" && han < 2 && text.length < 12) return null
         if (text.length < 4) return null
         if (text.length < 18 && chrome.any { text.contains(it) }) return null
-        val cut = if (kind == "read" && text.length > 240) text.take(240) + "…" else text.take(360)
-        return cut
+        return if (text.length > 4_000) text.take(4_000) + "…" else text
     }
 
     private fun sameMatter(a: String, b: String): Boolean {
@@ -111,38 +112,6 @@ object GrokBrief {
         val right = b.take(24)
         if (left.length >= 12 && (a.contains(right) || b.contains(left))) return true
         return false
-    }
-
-    private fun trim(lines: List<Line>): List<Line> {
-        val ranked = lines.sortedByDescending { score(it) }
-        val kept = ArrayList<Line>()
-        var size = 0
-        for (line in ranked) {
-            if (size + line.text.length > 7_000 && kept.isNotEmpty()) continue
-            kept.add(line)
-            size += line.text.length
-        }
-        return kept
-    }
-
-    private fun score(line: Line): Int {
-        var n = when (line.kind) {
-            "type" -> 40
-            "search" -> 28
-            "media" -> 22
-            "window" -> 10
-            else -> 16
-        }
-        n += line.text.count { it.code in 0x4E00..0x9FFF }.coerceAtMost(80) / 4
-        if (line.text.any { it in "，。？！；：" }) n += 8
-        if (line.text.length in 16..120) n += 6
-        n += when {
-            line.dwell >= 25 -> 32
-            line.dwell >= 10 -> 18
-            line.dwell >= 5 -> 8
-            else -> 0
-        }
-        return n
     }
 
     private fun tag(kind: String) = when (kind) {
@@ -159,8 +128,57 @@ object GrokBrief {
         return "%02d:%02d".format(c.get(Calendar.HOUR_OF_DAY), c.get(Calendar.MINUTE))
     }
 
-    private fun call(key: String, system: String, user: String, step: (String) -> Unit): String {
-        val responses = JSONObject()
+    private fun call(key: String, system: String, prompt: String, material: String, filename: String, step: (String) -> Unit): String {
+        val fileId = upload(key, filename, material, step)
+        val responses = payload(system, prompt, material, fileId)
+        step(
+            if (fileId == null) "第 3 步 · 正在提交\n文件没传上，改为把全文和提示词放在同一次请求里。\n地址 https://api.grok.com/v1/responses"
+            else "第 3 步 · 正在提交\n文件 $fileId 和提示词同一次交给 Grok。\n地址 https://api.grok.com/v1/responses\n模型 grok-4.7",
+        )
+        RunLog.line("提交 responses 材料 ${material.length} 字 文件 ${fileId ?: "无"} 密钥长度 ${key.length} 是xai密钥 ${key.startsWith("xai-")}")
+        try {
+            val first = request("https://api.grok.com/v1/responses", key, responses, step)
+            step("第 3 步 · 第一处回应\nHTTP ${first.code}\n${preview(first.body)}")
+            if (first.code in 200..299) {
+                val text = if (first.streamed) first.body else pullResponses(first.body)
+                step("第 4 步 · 正在读正文\n从回应里取出 ${text.length} 个字。")
+                return text
+            }
+            val chat = JSONObject()
+                .put("model", "grok-4.7")
+                .put("stream", true)
+                .put(
+                    "messages",
+                    JSONArray()
+                        .put(JSONObject().put("role", "system").put("content", system))
+                        .put(JSONObject().put("role", "user").put("content", "$prompt\n\n$material")),
+                )
+            step("第 3 步 · 改走备用地址\n第一处没有写成。正在把全文和提示词提交到 https://api.x.ai/v1/chat/completions")
+            val second = request("https://api.x.ai/v1/chat/completions", key, chat, step)
+            step("第 3 步 · 备用地址回应\nHTTP ${second.code}\n${preview(second.body)}")
+            if (second.code in 200..299) {
+                val text = if (second.streamed) second.body else pullChat(second.body)
+                step("第 4 步 · 正在读正文\n从回应里取出 ${text.length} 个字。")
+                return text
+            }
+            throw IllegalStateException(explain(if (second.code > 0) second else first))
+        } finally {
+            if (fileId != null) deleteFile(key, fileId)
+        }
+    }
+
+    private fun payload(system: String, prompt: String, material: String, fileId: String?): JSONObject {
+        val user = if (fileId == null) {
+            JSONObject().put("role", "user").put("content", "$prompt\n\n材料如下：\n$material")
+        } else {
+            JSONObject().put("role", "user").put(
+                "content",
+                JSONArray()
+                    .put(JSONObject().put("type", "input_text").put("text", prompt))
+                    .put(JSONObject().put("type", "input_file").put("file_id", fileId)),
+            )
+        }
+        return JSONObject()
             .put("model", "grok-4.7")
             .put("store", false)
             .put("stream", true)
@@ -168,35 +186,62 @@ object GrokBrief {
                 "input",
                 JSONArray()
                     .put(JSONObject().put("role", "system").put("content", system))
-                    .put(JSONObject().put("role", "user").put("content", user)),
+                    .put(user),
             )
-        step("第 3 步 · 正在提交\n地址 https://api.grok.com/v1/responses\n模型 grok-4.7\n边生成边接收，避免连接空等被掐断。")
-        RunLog.line("提交 responses 材料 ${user.length} 字 密钥长度 ${key.trim().length} 是xai密钥 ${key.trim().startsWith("xai-")}")
-        val first = request("https://api.grok.com/v1/responses", key, responses, step)
-        step("第 3 步 · 第一处回应\nHTTP ${first.code}\n${preview(first.body)}")
-        if (first.code in 200..299) {
-            val text = if (first.streamed) first.body else pullResponses(first.body)
-            step("第 4 步 · 正在读正文\n从回应里取出 ${text.length} 个字。")
-            return text
+    }
+
+    private fun upload(key: String, filename: String, material: String, step: (String) -> Unit): String? {
+        val bytes = material.toByteArray(Charsets.UTF_8)
+        val body = MultipartBody.Builder()
+            .setType(MultipartBody.FORM)
+            .addFormDataPart("purpose", "assistants")
+            .addFormDataPart("file", filename, bytes.toRequestBody("text/plain; charset=utf-8".toMediaType()))
+            .build()
+        val req = Request.Builder()
+            .url("https://api.grok.com/v1/files")
+            .header("Authorization", "Bearer $key")
+            .header("User-Agent", "Rijian/1.0.31")
+            .post(body)
+            .build()
+        step("第 2 步 · 上传文件\n$filename ，${bytes.size} 字节。")
+        RunLog.line("上传文件 $filename ${bytes.size} 字节")
+        return try {
+            http.newCall(req).execute().use { resp ->
+                val raw = resp.body?.string().orEmpty()
+                RunLog.line("上传回应 HTTP ${resp.code} ${raw.replace("\n", " ").take(180)}")
+                if (resp.code !in 200..299) {
+                    step("第 2 步 · 上传没有成功\nHTTP ${resp.code}\n${preview(raw)}")
+                    return null
+                }
+                val id = JSONObject(raw).optString("id")
+                if (id.isBlank()) {
+                    step("第 2 步 · 上传没有返回文件编号")
+                    null
+                } else {
+                    step("第 2 步 · 文件已上传\n$id")
+                    id
+                }
+            }
+        } catch (e: Exception) {
+            RunLog.line("上传失败 ${RunLog.chain(e)}")
+            step("第 2 步 · 上传失败\n${e.message}")
+            null
         }
-        val chat = JSONObject()
-            .put("model", "grok-4.7")
-            .put("stream", true)
-            .put(
-                "messages",
-                JSONArray()
-                    .put(JSONObject().put("role", "system").put("content", system))
-                    .put(JSONObject().put("role", "user").put("content", user)),
-            )
-        step("第 3 步 · 改走备用地址\n第一处没有写成。正在提交 https://api.x.ai/v1/chat/completions")
-        val second = request("https://api.x.ai/v1/chat/completions", key, chat, step)
-        step("第 3 步 · 备用地址回应\nHTTP ${second.code}\n${preview(second.body)}")
-        if (second.code in 200..299) {
-            val text = if (second.streamed) second.body else pullChat(second.body)
-            step("第 4 步 · 正在读正文\n从回应里取出 ${text.length} 个字。")
-            return text
+    }
+
+    private fun deleteFile(key: String, fileId: String) {
+        val req = Request.Builder()
+            .url("https://api.grok.com/v1/files/$fileId")
+            .header("Authorization", "Bearer $key")
+            .delete()
+            .build()
+        try {
+            http.newCall(req).execute().use { resp ->
+                RunLog.line("删除文件 $fileId HTTP ${resp.code}")
+            }
+        } catch (e: Exception) {
+            RunLog.line("删除文件失败 ${RunLog.chain(e)}")
         }
-        throw IllegalStateException(explain(if (second.code > 0) second else first))
     }
 
     private fun preview(body: String): String {
