@@ -248,7 +248,7 @@
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:paddingTop="8dp"
-                    android:text="开始记录后，打开过的应用、看到的页面和点过的按钮会出现在这里。新的在上面。"
+                    android:text="开始记录后，这里只留下读到的文章、聊天、字幕，以及写下、搜索和正在播放的内容。只是打开应用，或暂停、进度条、评论数这类界面字，不会出现。"
                     android:textColor="@color/muted"
                     android:textSize="14sp" />
 
@@ -402,6 +402,15 @@
                         android:text="SuperGrok 订阅不能直接登录这个应用。到 console.x.ai 创建 API 密钥，费用和订阅是分开算的。只有你点生成简报时，这一天的记录才会发给 Grok。不填就继续用手机本地写。"
                         android:textColor="@color/muted"
                         android:textSize="13sp" />
+
+                    <com.google.android.material.button.MaterialButton
+                        android:id="@+id/btn_grok_sub"
+                        style="@style/Widget.Material3.Button.TextButton"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="2dp"
+                        android:paddingStart="0dp"
+                        android:text="订阅 SuperGrok" />
 
                     <com.google.android.material.button.MaterialButton
                         android:id="@+id/btn_grok_save"

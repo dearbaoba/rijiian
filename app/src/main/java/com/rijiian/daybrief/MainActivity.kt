@@ -115,6 +115,9 @@ class MainActivity : AppCompatActivity() {
             prefs.grokKey = keyBox.text?.toString().orEmpty()
             toast(if (prefs.grokKey.isEmpty()) "已清空，简报改回手机本地写" else "密钥已保存在这台手机上")
         }
+        findViewById<View>(R.id.btn_grok_sub).setOnClickListener {
+            open(Intent(Intent.ACTION_VIEW, Uri.parse("https://grok.com/supergrok")))
+        }
         showPage(R.id.nav_today)
     }
 
@@ -277,34 +280,38 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun bindLog(events: List<Ev>) {
-        val rows = events.asReversed().filter { e ->
-            e.kind in setOf("fg", "window", "click", "search", "type", "read", "media", "unlock", "screen_on", "screen_off") &&
-                (e.pkg.isBlank() || !Apps.isIgnored(e.pkg) || e.kind == "fg")
-        }.take(300).map { e ->
-            val title = when (e.kind) {
-                "unlock" -> "解锁"
-                "screen_on" -> "亮屏"
-                "screen_off" -> "灭屏"
-                else -> e.label.ifBlank { e.pkg.substringAfterLast('.') }
-            }
-            val detail = when (e.kind) {
-                "fg" -> if (e.title.isNotBlank()) "打开 · ${e.title}" else "打开"
-                "window" -> if (e.title.isNotBlank()) "看到「${e.title}」" else "界面有变化"
-                "click" -> "点击「${e.detail}」"
-                "search" -> "搜索「${e.detail}」"
-                "read" -> "屏幕上：「${e.detail}」"
-                "media" -> "在播放「${e.detail}」"
-                "type" -> if (e.detail.toIntOrNull() != null) "输入了文字" else "写下「${e.detail}」"
-                "unlock" -> "解开了锁屏"
-                "screen_on" -> "屏幕亮起"
-                "screen_off" -> "屏幕熄灭"
-                else -> e.detail
-            }
-            Triple(Times.hm(e.ts), title, detail)
-        }
+        val rows = events.asReversed().mapNotNull { timelineRow(it) }.take(300)
         findViewById<TextView>(R.id.log_empty).visibility = if (rows.isEmpty()) View.VISIBLE else View.GONE
         logAdapter.rows = rows
         logAdapter.notifyDataSetChanged()
+    }
+
+    private fun timelineRow(e: Ev): Triple<String, String, String>? {
+        if (e.pkg.isNotBlank() && Apps.isIgnored(e.pkg)) return null
+        val title = e.label.ifBlank { e.pkg.substringAfterLast('.') }.ifBlank { "手机" }
+        val detail = when (e.kind) {
+            "read" -> {
+                val text = ScreenText.meaningful(e.detail) ?: return null
+                "屏幕上：「${text.take(280)}」"
+            }
+            "type" -> {
+                val text = e.detail.trim()
+                if (text.toIntOrNull() != null || text.length < 2) return null
+                "写下「${text.take(200)}」"
+            }
+            "search" -> {
+                val text = e.detail.trim()
+                if (text.length < 2) return null
+                "搜索「${text.take(120)}」"
+            }
+            "media" -> {
+                val text = e.detail.trim()
+                if (text.length < 2) return null
+                "在播放「${text.take(120)}」"
+            }
+            else -> return null
+        }
+        return Triple(Times.hm(e.ts), title, detail)
     }
 
     private fun bindSettings() {

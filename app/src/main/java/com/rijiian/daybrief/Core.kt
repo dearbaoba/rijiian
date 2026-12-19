@@ -245,3 +245,39 @@ class Prefs(ctx: Context) {
         get() = p.getString("grok_key", "") ?: ""
         set(v) { p.edit().putString("grok_key", v.trim()).apply() }
 }
+
+object ScreenText {
+    private val chrome = setOf(
+        "首页", "发现", "推荐", "消息", "我的", "关注", "朋友", "取消", "确定", "返回", "分享",
+        "评论", "点赞", "搜索", "更多", "设置", "允许", "拒绝", "发送", "拍摄", "直播", "商城",
+        "精选", "主页", "Home", "暂停", "播放", "加关注", "已关注", "进度条", "转发", "收藏",
+        "私信", "粉丝", "展开", "全文", "关闭",
+    )
+    private val noise = Regex("^(暂停|播放|进度条.*|加关注|已关注|关注|点赞\\d*|评论\\d*|转发|收藏|分享|直播|发送|更多|首页|推荐|\\d{1,3}%|0秒|\\d{1,2}:\\d{2})$")
+
+    fun keepLine(t: String): Boolean {
+        if (t.length !in 2..240) return false
+        if (t in chrome || noise.matches(t)) return false
+        if (t.matches(Regex(".{0,8}(按钮|图片|链接|复选框|开关)"))) return false
+        if (t.count { it.isDigit() } > t.length * 0.7) return false
+        val han = t.count { it.code in 0x4E00..0x9FFF }
+        val letters = t.count { it.isLetter() }
+        if (han < 2 && letters < 3) return false
+        return true
+    }
+
+    /** 去掉按钮和进度条之后，还剩下能当屏幕内容的文字才返回。 */
+    fun meaningful(raw: String): String? {
+        val kept = raw.lineSequence()
+            .map { it.replace(Regex("\\s+"), " ").trim() }
+            .filter { keepLine(it) }
+            .distinct()
+            .toList()
+        if (kept.isEmpty()) return null
+        val text = kept.joinToString("\n")
+        val han = text.count { it.code in 0x4E00..0x9FFF }
+        val letters = text.count { it.isLetter() }
+        if (han < 2 && letters < 8) return null
+        return text
+    }
+}
