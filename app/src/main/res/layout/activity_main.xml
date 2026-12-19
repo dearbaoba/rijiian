@@ -423,6 +423,52 @@
                     <TextView
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
+                        android:layout_marginTop="18dp"
+                        android:text="提示词"
+                        android:textColor="@color/fg"
+                        android:textSize="15sp" />
+
+                    <TextView
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="4dp"
+                        android:text="可以直接改。保存之后，再生成的简报都按这份提交。日期和材料文件仍会附在后面。"
+                        android:textColor="@color/muted"
+                        android:textSize="13sp" />
+
+                    <EditText
+                        android:id="@+id/grok_prompt"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="8dp"
+                        android:gravity="top|start"
+                        android:importantForAutofill="no"
+                        android:inputType="textMultiLine|textCapSentences"
+                        android:minLines="8"
+                        android:scrollbars="vertical"
+                        android:textColor="@color/fg"
+                        android:textColorHint="@color/muted"
+                        android:textSize="14sp" />
+
+                    <com.google.android.material.button.MaterialButton
+                        android:id="@+id/btn_prompt_save"
+                        style="@style/Widget.Material3.Button.OutlinedButton"
+                        android:layout_width="match_parent"
+                        android:layout_height="48dp"
+                        android:layout_marginTop="8dp"
+                        android:text="保存提示词" />
+
+                    <com.google.android.material.button.MaterialButton
+                        android:id="@+id/btn_prompt_reset"
+                        style="@style/Widget.Material3.Button.TextButton"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:paddingStart="0dp"
+                        android:text="恢复默认" />
+
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
                         android:layout_marginTop="22dp"
                         android:text="需要打开的权限"
                         android:textColor="@color/fg"

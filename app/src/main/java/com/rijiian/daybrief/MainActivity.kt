@@ -118,6 +118,24 @@ class MainActivity : AppCompatActivity() {
         findViewById<View>(R.id.btn_grok_sub).setOnClickListener {
             open(Intent(Intent.ACTION_VIEW, Uri.parse("https://console.x.ai/team/default/billing")))
         }
+        val promptBox = findViewById<EditText>(R.id.grok_prompt)
+        promptBox.setText(prefs.grokPrompt.ifBlank { GrokBrief.defaultPrompt })
+        findViewById<View>(R.id.btn_prompt_save).setOnClickListener {
+            val text = promptBox.text?.toString()?.trim().orEmpty()
+            if (text.isEmpty() || text == GrokBrief.defaultPrompt) {
+                prefs.grokPrompt = ""
+                promptBox.setText(GrokBrief.defaultPrompt)
+                toast("之后按默认提示词提交")
+            } else {
+                prefs.grokPrompt = text
+                toast("已保存。之后的简报按这份提示词提交")
+            }
+        }
+        findViewById<View>(R.id.btn_prompt_reset).setOnClickListener {
+            prefs.grokPrompt = ""
+            promptBox.setText(GrokBrief.defaultPrompt)
+            toast("已恢复默认提示词")
+        }
         showPage(R.id.nav_today)
     }
 

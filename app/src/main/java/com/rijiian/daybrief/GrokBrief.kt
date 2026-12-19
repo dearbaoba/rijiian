@@ -18,6 +18,17 @@ import java.util.Calendar
 import java.util.concurrent.TimeUnit
 
 object GrokBrief {
+    const val defaultPrompt = """你是这个人的日记编辑。材料在附件文本里，每行以时间开头，并标了「看到」「写下」「搜索」「在播」或「打开」。这些已经去掉了按钮和重复，但仍然可能有碎片。
+
+写成一份中文简报，遵守这些规则：
+1. 先把同一件事并成一个主题。主题可以是一篇文章、一段聊天、一条视频、一次搜索，或他写下的一件事。不要按应用名罗列，不要写用了多久。
+2. 主题按它第一次出现的时间排列。每个主题用一行小标题，小标题里写上大致时间。
+3. 小标题下面用一段话，按时间把这件事说完：先看到什么，后来又出现什么，他写下或发出了什么。抓住谁、什么事、最有分量的一句原话、文章或视频到底在讲什么。材料里的「停留N秒」是他在这一屏停了多久，停得越久越说明他在意，优先写这些；只有一两秒的扫过可以不写。
+4. 只写附件里有的。看不懂的碎片、广告和「跳过」丢掉，不要编。附件很长也要看完，不要只写开头。
+5. 密码、验证码、银行卡号不要出现。
+6. 不要用项目符号，不要写「第1条」。主题之间空一行。
+7. 最后单独一行，以「如果只留一句：」开头，只留今天最值得记住的一件事。"""
+
     private val jsonType = "application/json; charset=utf-8".toMediaType()
     private val http = OkHttpClient.Builder()
         .protocols(listOf(Protocol.HTTP_2, Protocol.HTTP_1_1))
@@ -27,27 +38,16 @@ object GrokBrief {
         .retryOnConnectionFailure(false)
         .build()
 
-    fun write(key: String, events: List<Ev>, now: Long, step: (String) -> Unit): String {
+    fun write(key: String, events: List<Ev>, now: Long, step: (String) -> Unit, promptTemplate: String = defaultPrompt): String {
         val packed = pack(events)
         step("第 1 步 · 筛选材料\n原始 ${packed.raw} 条。去掉按钮、重复滚动和过短的碎片后，留下 ${packed.kept} 条、${packed.text.length} 个字。")
         if (packed.text.length < 30) throw IllegalStateException("这一天筛完后没有值得提交的内容")
         val date = Times.dateLabel(now)
         val day = Times.dayKey(now)
-        val system = """
-            你是这个人的日记编辑。材料在附件文本里，每行以时间开头，并标了「看到」「写下」「搜索」「在播」或「打开」。这些已经去掉了按钮和重复，但仍然可能有碎片。
-
-            写成一份中文简报，遵守这些规则：
-            1. 先把同一件事并成一个主题。主题可以是一篇文章、一段聊天、一条视频、一次搜索，或他写下的一件事。不要按应用名罗列，不要写用了多久。
-            2. 主题按它第一次出现的时间排列。每个主题用一行小标题，小标题里写上大致时间。
-            3. 小标题下面用一段话，按时间把这件事说完：先看到什么，后来又出现什么，他写下或发出了什么。抓住谁、什么事、最有分量的一句原话、文章或视频到底在讲什么。材料里的「停留N秒」是他在这一屏停了多久，停得越久越说明他在意，优先写这些；只有一两秒的扫过可以不写。
-            4. 只写附件里有的。看不懂的碎片、广告和「跳过」丢掉，不要编。附件很长也要看完，不要只写开头。
-            5. 密码、验证码、银行卡号不要出现。
-            6. 不要用项目符号，不要写「第1条」。主题之间空一行。
-            7. 最后单独一行，以「如果只留一句：」开头，只留今天最值得记住的一件事。
-        """.trimIndent()
-        val prompt = "日期：$date\n\n附件是这一天初筛后的全部材料，文件名 rijiian-$day.txt，已按时间排好。请按要求归纳，不要漏掉后半段。"
+        val system = promptTemplate.trim().ifBlank { defaultPrompt }
+        val prompt = "日期：$date\n\n附件是这一天初筛后的全部材料，文件名 rijiian-$day.txt，已按时间排好。请按上面的提示词归纳，不要漏掉后半段。"
         val head = packed.text.take(800)
-        step("第 2 步 · 打包文件\nrijiian-$day.txt\n${packed.kept} 条，${packed.text.length} 字。不再截成短材料。\n\n提示词：\n$prompt\n\n文件开头：\n$head")
+        step("第 2 步 · 打包文件\nrijiian-$day.txt\n${packed.kept} 条，${packed.text.length} 字。\n\n这次提交的提示词：\n$system\n\n附带说明：\n$prompt\n\n文件开头：\n$head")
         val text = call(key.trim(), system, prompt, packed.text, "rijiian-$day.txt", step).trim()
         if (text.length < 20) throw IllegalStateException("Grok 没有返回正文")
         val body = if (text.startsWith("日笺")) text else "日笺 · $date\n\n$text"

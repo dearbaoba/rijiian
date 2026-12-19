@@ -244,6 +244,10 @@ class Prefs(ctx: Context) {
     var grokKey: String
         get() = p.getString("grok_key", "") ?: ""
         set(v) { p.edit().putString("grok_key", v.trim()).apply() }
+
+    var grokPrompt: String
+        get() = p.getString("grok_prompt", "") ?: ""
+        set(v) { p.edit().putString("grok_prompt", v).apply() }
 }
 
 object ScreenText {

@@ -22,7 +22,8 @@ object Briefings {
             return Made(local, null)
         }
         return try {
-            val text = GrokBrief.write(key, events, anchor, step)
+            val template = Prefs(ctx).grokPrompt.ifBlank { GrokBrief.defaultPrompt }
+            val text = GrokBrief.write(key, events, anchor, step, template)
             val headline = text.lineSequence().map { it.trim() }
                 .firstOrNull { it.length in 4..28 && !it.startsWith("日笺") && !it.startsWith("——") && !it.startsWith("第 ") }
                 ?: "今天的日笺"
