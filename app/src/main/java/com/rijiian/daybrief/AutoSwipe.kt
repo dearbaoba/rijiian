@@ -16,6 +16,8 @@ class AutoSwipe(private val service: AccessibilityService) {
     private var pkg = ""
     private var ignoreUntil = 0L
     private var handsOffUntil = 0L
+    private var feedAt = 0L
+    private var feedLines = emptyList<String>()
     private val next = Runnable { step() }
 
     fun interrupt(why: String) {
@@ -38,6 +40,7 @@ class AutoSwipe(private val service: AccessibilityService) {
         val eventPkg = event.packageName?.toString().orEmpty()
         when (event.eventType) {
             AccessibilityEvent.TYPE_VIEW_SCROLLED -> onScroll(event, eventPkg, now)
+            AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED -> if (isX(eventPkg)) onFeed(eventPkg, now)
             AccessibilityEvent.TYPE_TOUCH_INTERACTION_START,
             AccessibilityEvent.TYPE_VIEW_CLICKED,
             AccessibilityEvent.TYPE_VIEW_LONG_CLICKED,
@@ -54,7 +57,7 @@ class AutoSwipe(private val service: AccessibilityService) {
             if (dir == -1) userStop("向下滑")
             return
         }
-        if (dir == 1) arm(eventPkg, now)
+        if (dir == 1 || (dir == 0 && isX(eventPkg))) arm(eventPkg, now)
     }
 
     private fun userStop(why: String) {
@@ -70,7 +73,8 @@ class AutoSwipe(private val service: AccessibilityService) {
         video = kind == "video"
         if (running) return
         running = true
-        note("上滑开始 ${shortPkg(eventPkg)} ${if (video) "视频" else "文章"}")
+        val where = if (isX(eventPkg)) "时间线" else if (video) "视频" else "文章"
+        note("上滑开始 ${shortPkg(eventPkg)} $where")
         show("正在替你上滑，点一下就停")
         schedule()
     }
@@ -133,8 +137,78 @@ class AutoSwipe(private val service: AccessibilityService) {
         return 0
     }
 
+    /** X 不发送滚动事件。时间线顶部的句子被滑走、下面的句子升上来，才当作你向上滑了一次。 */
+    private fun onFeed(eventPkg: String, now: Long) {
+        if (now < ignoreUntil || now - feedAt < 700) return
+        feedAt = now
+        val lines = peekLines()
+        if (lines.size < 3) return
+        val prev = feedLines
+        feedLines = lines
+        if (prev.size < 3) return
+        val shift = feedShift(prev, lines)
+        if (running) {
+            if (shift < 0) userStop("向下滑")
+            return
+        }
+        if (shift > 0) arm(eventPkg, now)
+    }
+
+    private fun feedShift(prev: List<String>, next: List<String>): Int {
+        if (prev.first() == next.first()) return 0
+        if (prev.count { it in next } < 2) return 0
+        val rose = prev.indexOf(next.first())
+        if (rose >= 2) return 1
+        val sank = next.indexOf(prev.first())
+        if (sank >= 2) return -1
+        return 0
+    }
+
+    private fun peekLines(): List<String> {
+        val root = service.rootInActiveWindow ?: return emptyList()
+        val out = ArrayList<String>(12)
+        val seen = HashSet<String>()
+        var nodes = 0
+        fun walk(node: android.view.accessibility.AccessibilityNodeInfo?, depth: Int) {
+            if (node == null || depth > 16 || out.size >= 12 || nodes > 220) return
+            nodes++
+            val t = node.text?.toString()?.replace(Regex("\\s+"), " ")?.trim().orEmpty()
+                .ifEmpty { node.contentDescription?.toString()?.replace(Regex("\\s+"), " ")?.trim().orEmpty() }
+            val letters = t.count { it.isLetter() || it.code in 0x4E00..0x9FFF }
+            if (t.length in 8..90 && letters >= 4 && seen.add(t)) out.add(t)
+            val n = minOf(node.childCount, 14)
+            for (i in 0 until n) {
+                val child = node.getChild(i) ?: continue
+                try {
+                    walk(child, depth + 1)
+                } finally {
+                    try {
+                        child.recycle()
+                    } catch (_: Exception) {
+                    }
+                }
+            }
+        }
+        try {
+            walk(root, 0)
+        } catch (_: Exception) {
+        } finally {
+            try {
+                root.recycle()
+            } catch (_: Exception) {
+            }
+        }
+        return out
+    }
+
+    private fun isX(pkgName: String): Boolean {
+        if (pkgName == "com.twitter.android" || pkgName.startsWith("com.twitter.")) return true
+        return pkgName == "com.x.android"
+    }
+
     private fun kindOf(pkgName: String): String? {
         if (pkgName.isBlank() || Apps.isIgnored(pkgName)) return null
+        if (isX(pkgName)) return "feed"
         val label = Apps.label(service, pkgName)
         val cat = Apps.category(pkgName, label)
         if (cat == "video") return "video"
