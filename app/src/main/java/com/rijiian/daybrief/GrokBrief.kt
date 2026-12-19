@@ -1,14 +1,25 @@
 package com.rijiian.daybrief
 
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Protocol
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
 import org.json.JSONObject
-import java.io.BufferedReader
-import java.io.OutputStreamWriter
-import java.net.HttpURLConnection
-import java.net.URL
 import java.util.Calendar
+import java.util.concurrent.TimeUnit
 
 object GrokBrief {
+    private val jsonType = "application/json; charset=utf-8".toMediaType()
+    private val http = OkHttpClient.Builder()
+        .protocols(listOf(Protocol.HTTP_1_1))
+        .connectTimeout(20, TimeUnit.SECONDS)
+        .writeTimeout(30, TimeUnit.SECONDS)
+        .readTimeout(120, TimeUnit.SECONDS)
+        .retryOnConnectionFailure(true)
+        .build()
+
     fun write(key: String, events: List<Ev>, now: Long, step: (String) -> Unit): String {
         val notes = pack(events)
         step("第 1 步 · 整理材料\n从这一天的记录里抽出 ${notes.length} 个字，准备提交。")
@@ -58,8 +69,8 @@ object GrokBrief {
                     .put(JSONObject().put("role", "system").put("content", system))
                     .put(JSONObject().put("role", "user").put("content", user)),
             )
-        step("第 3 步 · 正在提交\n地址 https://api.grok.com/v1/responses\n模型 grok-4.7\n材料已发出，正在等回应。")
-        val first = request("https://api.grok.com/v1/responses", key, responses)
+        step("第 3 步 · 正在提交\n地址 https://api.grok.com/v1/responses\n模型 grok-4.7\n使用 HTTP/1.1，材料已发出，正在等回应。")
+        val first = request("https://api.grok.com/v1/responses", key, responses, step)
         step("第 3 步 · 第一处回应\nHTTP ${first.code}\n${preview(first.body)}")
         if (first.code in 200..299) {
             val text = pullResponses(first.body)
@@ -75,7 +86,7 @@ object GrokBrief {
                     .put(JSONObject().put("role", "user").put("content", user)),
             )
         step("第 3 步 · 改走备用地址\n第一处没有写成。正在提交 https://api.x.ai/v1/chat/completions")
-        val second = request("https://api.x.ai/v1/chat/completions", key, chat)
+        val second = request("https://api.x.ai/v1/chat/completions", key, chat, step)
         step("第 3 步 · 备用地址回应\nHTTP ${second.code}\n${preview(second.body)}")
         if (second.code in 200..299) {
             val text = pullChat(second.body)
@@ -93,26 +104,26 @@ object GrokBrief {
 
     private data class Reply(val code: Int, val body: String)
 
-    private fun request(url: String, key: String, payload: JSONObject): Reply {
-        val conn = (URL(url).openConnection() as HttpURLConnection).apply {
-            requestMethod = "POST"
-            connectTimeout = 20_000
-            readTimeout = 90_000
-            doOutput = true
-            setRequestProperty("Content-Type", "application/json")
-            setRequestProperty("Authorization", "Bearer $key")
+    private fun request(url: String, key: String, payload: JSONObject, step: (String) -> Unit): Reply {
+        var last = Reply(0, "网络失败")
+        repeat(2) { attempt ->
+            if (attempt > 0) step("第 3 步 · 再试一次\n上次连接被中途断开，正在重发。")
+            val req = Request.Builder()
+                .url(url)
+                .header("Authorization", "Bearer $key")
+                .header("Accept", "application/json")
+                .header("User-Agent", "Rijian/1.0.15")
+                .post(payload.toString().toRequestBody(jsonType))
+                .build()
+            try {
+                http.newCall(req).execute().use { resp ->
+                    return Reply(resp.code, resp.body?.string().orEmpty())
+                }
+            } catch (e: Exception) {
+                last = Reply(0, e.message ?: "网络失败")
+            }
         }
-        return try {
-            OutputStreamWriter(conn.outputStream, Charsets.UTF_8).use { it.write(payload.toString()) }
-            val code = conn.responseCode
-            val stream = if (code in 200..299) conn.inputStream else conn.errorStream
-            val body = stream?.bufferedReader()?.use(BufferedReader::readText).orEmpty()
-            Reply(code, body)
-        } catch (e: Exception) {
-            Reply(0, e.message ?: "网络失败")
-        } finally {
-            conn.disconnect()
-        }
+        return last
     }
 
     private fun pullResponses(body: String): String {
@@ -139,7 +150,9 @@ object GrokBrief {
     }
 
     private fun explain(reply: Reply): String {
-        if (reply.code == 0) return "连不上 Grok：${reply.body.take(80)}"
+        if (reply.code == 0) {
+            return "连不上 Grok，连接被中途断开。这个手机现在的网络访问不了 Grok，请换一个能打开 grok.com 的网络再生成。"
+        }
         if (reply.code == 401 || reply.code == 403) return "密钥无效。SuperGrok 订阅不能代替 API 密钥。"
         val msg = try {
             JSONObject(reply.body).optJSONObject("error")?.optString("message").orEmpty()
