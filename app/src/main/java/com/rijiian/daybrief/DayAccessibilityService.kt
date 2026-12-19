@@ -2,11 +2,14 @@ package com.rijiian.daybrief
 
 import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.AccessibilityServiceInfo
+import android.accessibilityservice.GestureDescription
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.SharedPreferences
+import android.graphics.Path
+import android.graphics.Rect
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
@@ -285,70 +288,99 @@ class DayAccessibilityService : AccessibilityService() {
     private fun maybeSkipAd(pkg: String) {
         if (pkg != "com.tencent.mm") return
         val now = System.currentTimeMillis()
-        if (now - lastAdTry < 700) return
+        if (now - lastAdTry < 450) return
         lastAdTry = now
-        val root = rootInActiveWindow ?: return
-        var skip: AccessibilityNodeInfo? = null
+        val roots = ArrayList<AccessibilityNodeInfo>()
         try {
-            if (root.packageName?.toString() != "com.tencent.mm") return
-            var sawAd = false
-            var seen = 0
-            fun walk(node: AccessibilityNodeInfo?, depth: Int) {
-                if (node == null || depth > 16 || seen > 360 || (sawAd && skip != null)) return
-                seen++
-                val raw = node.text?.toString()?.trim().orEmpty().ifEmpty {
-                    node.contentDescription?.toString()?.trim().orEmpty()
-                }
-                if (raw == "广告") sawAd = true
-                if (skip == null && raw.length <= 4 && (raw == "跳过" || raw.matches(Regex("跳过\\d{0,2}")))) {
-                    skip = AccessibilityNodeInfo.obtain(node)
-                }
-                val n = minOf(node.childCount, 20)
-                for (i in 0 until n) {
-                    val c = node.getChild(i) ?: continue
-                    try {
-                        walk(c, depth + 1)
-                    } finally {
-                        try {
-                            c.recycle()
-                        } catch (_: Exception) {
-                        }
-                    }
-                }
+            for (w in windows.orEmpty()) {
+                val r = w.root ?: continue
+                if (r.packageName?.toString() == "com.tencent.mm") roots.add(r) else r.recycle()
             }
-            walk(root, 0)
-            if (sawAd && skip != null && clickNode(skip!!)) {
-                suppressClickUntil = now + 1_500
+        } catch (_: Exception) {
+        }
+        if (roots.isEmpty()) {
+            val r = rootInActiveWindow ?: return
+            roots.add(r)
+        }
+        var tapped = false
+        try {
+            for (root in roots) {
+                if (skipIn(root)) {
+                    tapped = true
+                    break
+                }
             }
         } catch (_: Exception) {
         } finally {
-            try {
-                skip?.recycle()
-            } catch (_: Exception) {
+            for (r in roots) {
+                try {
+                    r.recycle()
+                } catch (_: Exception) {
+                }
             }
-            try {
-                root.recycle()
-            } catch (_: Exception) {
+        }
+        if (tapped) suppressClickUntil = now + 900
+    }
+
+    private fun skipIn(root: AccessibilityNodeInfo): Boolean {
+        val skips = root.findAccessibilityNodeInfosByText("跳过").orEmpty()
+        val ads = root.findAccessibilityNodeInfosByText("广告").orEmpty()
+        val zeros = root.findAccessibilityNodeInfosByText("0秒").orEmpty()
+        try {
+            if (ads.isEmpty() && zeros.isEmpty()) return false
+            val dm = resources.displayMetrics
+            val sw = dm.widthPixels
+            val sh = dm.heightPixels
+            var best: Rect? = null
+            var bestArea = Int.MAX_VALUE
+            for (n in skips) {
+                val label = nodeLabel(n)
+                if (!label.contains("跳过") || label.length > 10) continue
+                val rect = Rect()
+                n.getBoundsInScreen(rect)
+                if (rect.width() <= 8 || rect.height() <= 8) continue
+                val area = rect.width() * rect.height()
+                val nearTop = rect.centerY() < sh * 0.25
+                val small = rect.width() < sw * 0.6 && rect.height() < sh * 0.14
+                if (nearTop && small && area < bestArea) {
+                    best = Rect(rect)
+                    bestArea = area
+                }
+            }
+            if (best != null) {
+                tap(best.centerX().toFloat(), best.centerY().toFloat())
+                return true
+            }
+            val countdown = zeros.isNotEmpty()
+            val sawSkip = skips.any { nodeLabel(it).contains("跳过") }
+            val sawAd = ads.any { nodeLabel(it).contains("广告") }
+            if (sawSkip && sawAd && countdown) {
+                tap(sw * 0.22f, sh * 0.088f)
+                return true
+            }
+            return false
+        } finally {
+            for (n in skips + ads + zeros) {
+                try {
+                    n.recycle()
+                } catch (_: Exception) {
+                }
             }
         }
     }
 
-    private fun clickNode(node: AccessibilityNodeInfo): Boolean {
-        if (node.isClickable && node.performAction(AccessibilityNodeInfo.ACTION_CLICK)) return true
-        var parent = node.parent
-        var hops = 0
-        while (parent != null && hops < 5) {
-            val ok = parent.isClickable && parent.performAction(AccessibilityNodeInfo.ACTION_CLICK)
-            val next = if (ok) null else parent.parent
-            try {
-                parent.recycle()
-            } catch (_: Exception) {
-            }
-            if (ok) return true
-            parent = next
-            hops++
-        }
-        return false
+    private fun nodeLabel(node: AccessibilityNodeInfo): String {
+        val text = node.text?.toString()?.trim().orEmpty()
+        val desc = node.contentDescription?.toString()?.trim().orEmpty()
+        return if (text.isNotEmpty()) text else desc
+    }
+
+    private fun tap(x: Float, y: Float) {
+        val path = Path().apply { moveTo(x, y) }
+        val gesture = GestureDescription.Builder()
+            .addStroke(GestureDescription.StrokeDescription(path, 0, 50))
+            .build()
+        dispatchGesture(gesture, null, null)
     }
 
     private fun harvest(root: AccessibilityNodeInfo, chat: Boolean): String {
