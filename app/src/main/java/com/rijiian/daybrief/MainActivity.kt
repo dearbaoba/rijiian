@@ -35,6 +35,16 @@ class MainActivity : AppCompatActivity() {
         reload()
         if (!isDestroyed) tickAgain()
     }
+    private val briefWatch: (String) -> Unit = { full ->
+        runOnUiThread {
+            if (isDestroyed) return@runOnUiThread
+            applyTrace(full)
+            if (!BriefJob.running && BriefJob.finishedDay != null) {
+                selectedDay = BriefJob.finishedDay
+                reload()
+            }
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -92,7 +102,7 @@ class MainActivity : AppCompatActivity() {
         findViewById<TextView>(R.id.version_label).text = "日笺 $ver · 生成简报时才把当天记录发给 Grok"
         findViewById<TextView>(R.id.settings_note).text =
             "无障碍用来读屏幕上的文章、聊天、输入和字幕。通知使用权用来知道正在放什么歌、什么视频。听得见但屏幕上没有字的声音，记不下来。\n\n" +
-                "填了 API 密钥之后，点生成简报才会把这一天的记录发给 Grok。不生成的时候不上传。密钥只留在这台手机上。停得越久的内容，越当作你在意的事。\n\n" +
+                "填了 API 密钥之后，点生成简报才会把这一天的记录发给 Grok。切到后台也会继续写。不生成的时候不上传。密钥只留在这台手机上。停得越久的内容，越当作你在意的事。\n\n" +
                 "微信小程序里如果同时出现「广告」和「跳过」，记录开着时会自动点跳过，不会点购买。\n\n" +
                 "如果无障碍里点不开日笺：系统设置 → 应用 → 日笺 → 右上角 ⋮ → 允许受限制的设置，然后再回来打开。\n\n" +
                 "华为、小米、OPPO 还会在电池里把后台杀掉。请到应用信息里把日笺设成不限制或允许后台活动，否则过几天就停了。"
@@ -108,11 +118,13 @@ class MainActivity : AppCompatActivity() {
     override fun onResume() {
         super.onResume()
         if (prefs.monitoring) MonitorService.start(this)
+        BriefJob.listen(briefWatch)
         reload()
         tickAgain()
     }
 
     override fun onPause() {
+        BriefJob.unlisten(briefWatch)
         super.onPause()
         window.decorView.removeCallbacks(tick)
     }
@@ -240,12 +252,12 @@ class MainActivity : AppCompatActivity() {
         findViewById<TextView>(R.id.brief_body).text = text
     }
 
-    private fun pushStep(block: String) {
-        val title = block.lineSequence().firstOrNull { it.isNotBlank() }.orEmpty()
-        traceText = if (traceText.isBlank()) block else "$traceText\n\n$block"
+    private fun applyTrace(full: String) {
+        traceText = full
+        val title = full.split("\n\n").lastOrNull()?.lineSequence()?.firstOrNull { it.isNotBlank() }.orEmpty()
         findViewById<TextView>(R.id.brief_step).apply {
-            visibility = View.VISIBLE
-            text = if (title.startsWith("第") || title.startsWith("没有")) title else "正在处理"
+            visibility = if (title.isBlank()) View.GONE else View.VISIBLE
+            text = title
         }
         showTrace()
     }
@@ -358,21 +370,12 @@ class MainActivity : AppCompatActivity() {
 
     private fun generate(day: String) {
         findViewById<com.google.android.material.bottomnavigation.BottomNavigationView>(R.id.nav).selectedItemId = R.id.nav_brief
-        traceText = ""
-        pushStep("第 1 步 · 开始\n准备生成 ${Times.prettyDay(day)}。")
-        Thread {
-            val made = Briefings.generate(this, day) { block ->
-                runOnUiThread {
-                    if (!isDestroyed) pushStep(block)
-                }
-            }
-            runOnUiThread {
-                if (isDestroyed) return@runOnUiThread
-                selectedDay = day
-                showBody(made.composed.body)
-                reload()
-            }
-        }.start()
+        if (BriefJob.running) {
+            toast("上一份还在写，切到后台也会继续")
+            return
+        }
+        MonitorService.generate(this, day)
+        toast("已在后台写 ${Times.prettyDay(day)}，可以先离开")
     }
 
     private fun share() {
