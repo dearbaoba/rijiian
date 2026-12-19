@@ -19,11 +19,11 @@ import java.util.concurrent.TimeUnit
 object GrokBrief {
     private val jsonType = "application/json; charset=utf-8".toMediaType()
     private val http = OkHttpClient.Builder()
-        .protocols(listOf(Protocol.HTTP_1_1))
+        .protocols(listOf(Protocol.HTTP_2, Protocol.HTTP_1_1))
         .connectTimeout(20, TimeUnit.SECONDS)
         .writeTimeout(30, TimeUnit.SECONDS)
-        .readTimeout(120, TimeUnit.SECONDS)
-        .retryOnConnectionFailure(true)
+        .readTimeout(180, TimeUnit.SECONDS)
+        .retryOnConnectionFailure(false)
         .build()
 
     fun write(key: String, events: List<Ev>, now: Long, step: (String) -> Unit): String {
@@ -163,23 +163,25 @@ object GrokBrief {
         val responses = JSONObject()
             .put("model", "grok-4.7")
             .put("store", false)
+            .put("stream", true)
             .put(
                 "input",
                 JSONArray()
                     .put(JSONObject().put("role", "system").put("content", system))
                     .put(JSONObject().put("role", "user").put("content", user)),
             )
-        step("第 3 步 · 正在提交\n地址 https://api.grok.com/v1/responses\n模型 grok-4.7\n使用 HTTP/1.1，材料已发出，正在等回应。")
+        step("第 3 步 · 正在提交\n地址 https://api.grok.com/v1/responses\n模型 grok-4.7\n边生成边接收，避免连接空等被掐断。")
         RunLog.line("提交 responses 材料 ${user.length} 字 密钥长度 ${key.trim().length} 是xai密钥 ${key.trim().startsWith("xai-")}")
         val first = request("https://api.grok.com/v1/responses", key, responses, step)
         step("第 3 步 · 第一处回应\nHTTP ${first.code}\n${preview(first.body)}")
         if (first.code in 200..299) {
-            val text = pullResponses(first.body)
+            val text = if (first.streamed) first.body else pullResponses(first.body)
             step("第 4 步 · 正在读正文\n从回应里取出 ${text.length} 个字。")
             return text
         }
         val chat = JSONObject()
             .put("model", "grok-4.7")
+            .put("stream", true)
             .put(
                 "messages",
                 JSONArray()
@@ -190,7 +192,7 @@ object GrokBrief {
         val second = request("https://api.x.ai/v1/chat/completions", key, chat, step)
         step("第 3 步 · 备用地址回应\nHTTP ${second.code}\n${preview(second.body)}")
         if (second.code in 200..299) {
-            val text = pullChat(second.body)
+            val text = if (second.streamed) second.body else pullChat(second.body)
             step("第 4 步 · 正在读正文\n从回应里取出 ${text.length} 个字。")
             return text
         }
@@ -203,7 +205,7 @@ object GrokBrief {
         return if (shown.length <= 500) shown else shown.take(500) + "…"
     }
 
-    private data class Reply(val code: Int, val body: String)
+    private data class Reply(val code: Int, val body: String, val streamed: Boolean = false)
 
     private fun request(url: String, key: String, payload: JSONObject, step: (String) -> Unit): Reply {
         var last = Reply(0, "网络失败")
@@ -211,24 +213,30 @@ object GrokBrief {
         repeat(2) { attempt ->
             if (attempt > 0) step("第 3 步 · 再试一次\n上次连接被中途断开，正在重发。")
             val started = System.currentTimeMillis()
-            RunLog.line("请求 第${attempt + 1}次 $url 正文 ${bytes.size} 字节")
+            RunLog.line("请求 第${attempt + 1}次 $url 正文 ${bytes.size} 字节 流式")
             val req = Request.Builder()
                 .url(url)
                 .header("Authorization", "Bearer $key")
-                .header("Accept", "application/json")
-                .header("User-Agent", "Rijian/1.0.20")
+                .header("Accept", "text/event-stream, application/json")
+                .header("User-Agent", "Rijian/1.0.21")
                 .post(bytes.toRequestBody(jsonType))
                 .build()
             val client = http.newBuilder().eventListener(NetTrace(url)).build()
             try {
                 client.newCall(req).execute().use { resp ->
-                    val body = resp.body?.string().orEmpty()
+                    val type = resp.header("content-type").orEmpty()
+                    val streamed = type.contains("event-stream")
+                    val body = if (resp.code in 200..299 && streamed) {
+                        readStream(resp, step, started)
+                    } else {
+                        resp.body?.string().orEmpty()
+                    }
                     val cost = System.currentTimeMillis() - started
-                    RunLog.line("收到 HTTP ${resp.code} ${resp.protocol} ${cost}ms 正文 ${body.length} 字节")
+                    RunLog.line("收到 HTTP ${resp.code} ${resp.protocol} ${cost}ms 正文 ${body.length} 字节 流式 $streamed")
                     if (resp.code !in 200..299) {
                         RunLog.line("错误正文 ${body.replace("\n", " ").take(240)}")
                     }
-                    return Reply(resp.code, body)
+                    return Reply(resp.code, body, streamed)
                 }
             } catch (e: Exception) {
                 val cost = System.currentTimeMillis() - started
@@ -237,6 +245,49 @@ object GrokBrief {
             }
         }
         return last
+    }
+
+    private fun readStream(resp: Response, step: (String) -> Unit, started: Long): String {
+        val source = resp.body?.source() ?: return ""
+        val text = StringBuilder()
+        var pieces = 0
+        var sawLine = false
+        while (!source.exhausted()) {
+            val line = source.readUtf8Line() ?: break
+            if (!sawLine) {
+                sawLine = true
+                val wait = System.currentTimeMillis() - started
+                RunLog.line("流开始 ${wait}ms ${line.take(120)}")
+                step("第 4 步 · 开始收到正文\n连接还在，正在往下写。")
+            }
+            if (!line.startsWith("data:")) continue
+            val data = line.substring(5).trim()
+            if (data.isEmpty() || data == "[DONE]") continue
+            val before = text.length
+            appendPiece(text, data)
+            if (text.length > before) pieces++
+        }
+        RunLog.line("流结束 片段 $pieces 字 ${text.length}")
+        return text.toString()
+    }
+
+    private fun appendPiece(text: StringBuilder, data: String) {
+        val obj = try {
+            JSONObject(data)
+        } catch (_: Exception) {
+            return
+        }
+        val type = obj.optString("type")
+        if (type.contains("output_text.delta") || type == "response.output_text.delta") {
+            text.append(obj.optString("delta"))
+            return
+        }
+        val delta = obj.optJSONArray("choices")
+            ?.optJSONObject(0)
+            ?.optJSONObject("delta")
+            ?.optString("content")
+            .orEmpty()
+        if (delta.isNotEmpty()) text.append(delta)
     }
 
     private class NetTrace(private val url: String) : EventListener() {
