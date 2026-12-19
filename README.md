@@ -1,19 +1,20 @@
-# 日笺
+# Rijian
 
-装在自己的手机上。记下屏幕上的文章、聊天、输入，以及正在播放的歌名或视频名，写成一份生活记录。没有网络权限，不录音，记录只留在本机。
+A private day log for your own phone. It keeps what you read, chat, and type on screen, plus the title of whatever is playing, and turns that into a briefing. It does not record audio. Records stay on the phone unless you choose to send a day to Grok.
 
-## 安装
+## Install
 
-到 [Releases](https://github.com/dearbaoba/rijiian/releases) 下载最新的 apk，允许安装未知来源后安装。
+Download the latest apk from [Releases](https://github.com/dearbaoba/rijiian/releases) and allow installation from unknown sources.
 
-1. 打开「使用情况访问」。
-2. 打开「无障碍」里的日笺。安卓 13 及以上如果点不开，先到应用信息右上角允许受限制的设置。
-3. 允许「通知使用权」里的日笺，才能知道正在放什么。
-4. 点「开始全天记录」。通知栏会一直显示日笺。
-5. 不会每天提醒。想看哪一天，打开简报，选有记录的日期生成。
-6. 华为、小米、OPPO 把电池策略改成不限制。
-7. 想让它接着滑：设置里打开「自动上滑」。只对浏览器、短视频和阅读应用。你先向上滑一次，它才隔几秒再滑，点一下就停。
+1. Turn on Usage access.
+2. Turn on Rijian under Accessibility. On Android 13 and later, if the switch will not open, allow restricted settings from the app info menu first.
+3. Allow notification access so it can see what is playing.
+4. Tap Start all-day recording. A notification stays visible while it is recording.
+5. There is no daily reminder. Open Briefings and generate any day that has records.
+6. On Huawei, Xiaomi, and OPPO, set the battery policy to unrestricted.
+7. Auto-swipe is optional. It only runs in browsers, short-video apps, and reading apps, and only after you swipe up once. A tap, a downward swipe, or Back stops it. Interval and distance are in Settings.
+8. Settings lists apps that have already been recorded. Every app is included by default. Turn one off to leave it out of the log. Clearing records does not remove that list.
 
-密码、验证码、银行卡号会丢掉。屏幕上的文章、聊天和输入会留在本机。不录音。
+Passwords, verification codes, and card numbers are dropped. Screen text, chats, and what you type stay on the device. There is no audio recording.
 
-生成简报时如果保存了 API 密钥，这一天的记录会发给 Grok 来写。密钥在 [xAI Console](https://console.x.ai/) 创建，和 SuperGrok 订阅不是同一笔费用。不填密钥就仍由手机本地写。
+If you save an API key, generating a briefing sends that day's records to Grok. Create the key in the [xAI Console](https://console.x.ai/). It is billed separately from a SuperGrok subscription. Without a key, the phone writes the briefing locally.
