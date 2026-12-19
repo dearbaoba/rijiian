@@ -116,7 +116,7 @@ class MainActivity : AppCompatActivity() {
             toast(if (prefs.grokKey.isEmpty()) "已清空，简报改回手机本地写" else "密钥已保存在这台手机上")
         }
         findViewById<View>(R.id.btn_grok_sub).setOnClickListener {
-            open(Intent(Intent.ACTION_VIEW, Uri.parse("https://grok.com/supergrok")))
+            open(Intent(Intent.ACTION_VIEW, Uri.parse("https://console.x.ai/team/default/billing")))
         }
         showPage(R.id.nav_today)
     }

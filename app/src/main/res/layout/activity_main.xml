@@ -410,7 +410,7 @@
                         android:layout_height="wrap_content"
                         android:layout_marginTop="2dp"
                         android:paddingStart="0dp"
-                        android:text="订阅 SuperGrok" />
+                        android:text="API 费用" />
 
                     <com.google.android.material.button.MaterialButton
                         android:id="@+id/btn_grok_save"
