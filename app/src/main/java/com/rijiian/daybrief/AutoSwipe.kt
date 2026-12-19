@@ -20,6 +20,14 @@ class AutoSwipe(private val service: AccessibilityService) {
     private var lastContentLog = 0L
     private val next = Runnable { step() }
 
+    fun onFinger(x: Float, y: Float) {
+        if (!running) return
+        val now = System.currentTimeMillis()
+        note("手指按下 ${x.toInt()},${y.toInt()} 自己的滑动=${now < ignoreUntil}")
+        if (now < ignoreUntil) return
+        userStop("碰到屏幕")
+    }
+
     fun interrupt(why: String) {
         if (running) userStop(why)
     }
@@ -28,6 +36,7 @@ class AutoSwipe(private val service: AccessibilityService) {
         if (!running) return
         running = false
         handler.removeCallbacks(next)
+        (service as? DayAccessibilityService)?.watchTouch(false)
         show("自动上滑已停")
     }
 
@@ -67,7 +76,7 @@ class AutoSwipe(private val service: AccessibilityService) {
         }
         if (now < ignoreUntil) return
         if (running) {
-            if (dir != 1) userStop(if (dir == -1) "向下滑" else "滚动")
+            if (dir == -1) userStop("向下滑")
             return
         }
         if (dir == 1) arm(eventPkg, now)
@@ -89,6 +98,7 @@ class AutoSwipe(private val service: AccessibilityService) {
         video = kind == "video"
         if (running) return
         running = true
+        (service as? DayAccessibilityService)?.watchTouch(true)
         note("上滑开始 ${shortPkg(eventPkg)} ${if (video) "视频" else "文章"}")
         show("正在替你上滑，点一下就停")
         schedule()
