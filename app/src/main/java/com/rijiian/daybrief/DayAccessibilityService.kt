@@ -13,9 +13,7 @@ import android.graphics.Rect
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
-import android.view.InputDevice
 import android.view.KeyEvent
-import android.view.MotionEvent
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 
@@ -139,28 +137,6 @@ class DayAccessibilityService : AccessibilityService() {
             }
         }
         return false
-    }
-
-    override fun onMotionEvent(event: MotionEvent) {
-        if (event.actionMasked != MotionEvent.ACTION_DOWN) return
-        swipe.onFinger(event.rawX, event.rawY)
-    }
-
-    fun watchTouch(on: Boolean) {
-        try {
-            val info = serviceInfo ?: return
-            if (on) {
-                info.flags = info.flags or AccessibilityServiceInfo.FLAG_SEND_MOTION_EVENTS
-                if (Build.VERSION.SDK_INT >= 34) info.motionEventSources = InputDevice.SOURCE_TOUCHSCREEN
-            } else {
-                info.flags = info.flags and AccessibilityServiceInfo.FLAG_SEND_MOTION_EVENTS.inv()
-                if (Build.VERSION.SDK_INT >= 34) info.motionEventSources = 0
-            }
-            serviceInfo = info
-            RunLog.line("触摸监听 ${if (on) "开" else "关"}")
-        } catch (e: Exception) {
-            RunLog.line("触摸监听失败 ${e.message}")
-        }
     }
 
     override fun onInterrupt() {

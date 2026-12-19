@@ -17,16 +17,7 @@ class AutoSwipe(private val service: AccessibilityService) {
     private var pkg = ""
     private var ignoreUntil = 0L
     private var handsOffUntil = 0L
-    private var lastContentLog = 0L
     private val next = Runnable { step() }
-
-    fun onFinger(x: Float, y: Float) {
-        if (!running) return
-        val now = System.currentTimeMillis()
-        note("手指按下 ${x.toInt()},${y.toInt()} 自己的滑动=${now < ignoreUntil}")
-        if (now < ignoreUntil) return
-        userStop("碰到屏幕")
-    }
 
     fun interrupt(why: String) {
         if (running) userStop(why)
@@ -36,7 +27,6 @@ class AutoSwipe(private val service: AccessibilityService) {
         if (!running) return
         running = false
         handler.removeCallbacks(next)
-        (service as? DayAccessibilityService)?.watchTouch(false)
         show("自动上滑已停")
     }
 
@@ -53,27 +43,13 @@ class AutoSwipe(private val service: AccessibilityService) {
             AccessibilityEvent.TYPE_VIEW_CLICKED,
             AccessibilityEvent.TYPE_VIEW_LONG_CLICKED,
             AccessibilityEvent.TYPE_VIEW_TEXT_CHANGED,
-            -> {
-                note("操作 ${typeName(event.eventType)} ${shortPkg(eventPkg)} 滑动中=$running 自己的滑动=${now < ignoreUntil}")
-                if (running) userStop(typeName(event.eventType))
-            }
-            AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED,
-            AccessibilityEvent.TYPE_WINDOWS_CHANGED,
-            -> if (running && now >= ignoreUntil && leftPage(eventPkg)) userStop("离开页面")
-            AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED -> {
-                if (!running || now - lastContentLog < 2_000) return
-                lastContentLog = now
-                val piece = event.text?.firstOrNull()?.toString()?.take(20).orEmpty()
-                note("滑动中 画面变化 ${event.className?.toString()?.substringAfterLast('.')} $piece")
-            }
+            -> if (running) userStop(typeName(event.eventType))
+            AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED -> if (running && now >= ignoreUntil && leftPage(eventPkg)) userStop("离开页面")
         }
     }
 
     private fun onScroll(event: AccessibilityEvent, eventPkg: String, now: Long) {
         val dir = direction(event)
-        if (running || kindOf(eventPkg) != null) {
-            note("滚动 dir=$dir delta=${event.scrollDeltaY} ${event.fromIndex}->${event.toIndex} 滑动中=$running 自己的滑动=${now < ignoreUntil}")
-        }
         if (now < ignoreUntil) return
         if (running) {
             if (dir == -1) userStop("向下滑")
@@ -89,16 +65,12 @@ class AutoSwipe(private val service: AccessibilityService) {
     }
 
     private fun arm(eventPkg: String, now: Long) {
-        if (now < handsOffUntil) {
-            note("上滑未开始 刚停过")
-            return
-        }
+        if (now < handsOffUntil) return
         val kind = kindOf(eventPkg) ?: return
         pkg = eventPkg
         video = kind == "video"
         if (running) return
         running = true
-        (service as? DayAccessibilityService)?.watchTouch(true)
         note("上滑开始 ${shortPkg(eventPkg)} ${if (video) "视频" else "文章"}")
         show("正在替你上滑，点一下就停")
         schedule()
