@@ -299,7 +299,7 @@
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
                         android:layout_marginTop="6dp"
-                        android:text="默认记录所有应用的界面。这里只出现已经记录过的应用，关掉后不再记下它的文字、点击和输入。清空记录也不会把名单去掉。"
+                        android:text="默认记录所有应用。这里只出现已经记录过的应用，关掉后它的打开、文字、点击和输入都不再记。清空记录也不会把名单去掉。"
                         android:textColor="@color/muted"
                         android:textSize="13sp" />
 

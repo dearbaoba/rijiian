@@ -458,7 +458,7 @@ class MainActivity : AppCompatActivity() {
         }
         box.addView(col)
         val note = TextView(this).apply {
-            text = "打开的会记界面内容。关掉的不再记文字、点击和输入。"
+            text = "打开的会计入记录。关掉的不再记，轨迹里也不会再出现。"
             setTextColor(getColor(R.color.muted))
             textSize = 13f
             setPadding(0, 0, 0, pad)

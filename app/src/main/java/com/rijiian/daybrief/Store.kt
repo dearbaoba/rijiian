@@ -21,7 +21,6 @@ object Store {
     private val exec = Executors.newSingleThreadExecutor()
     private val seen = HashMap<String, Long>()
     private val blocked = HashSet<String>()
-    private val contentKinds = setOf("read", "click", "type", "search", "window", "media")
     @Volatile private var ready = false
 
     fun init(ctx: Context) {
@@ -38,7 +37,7 @@ object Store {
         if (!ready) return
         exec.execute {
             if (shouldRemember(e)) remember(e)
-            if (e.kind in contentKinds && e.pkg in blocked) return@execute
+            if (e.pkg.isNotBlank() && e.pkg in blocked) return@execute
             insertDedup(e)
         }
     }
@@ -80,7 +79,7 @@ object Store {
             while (it.moveToNext()) {
                 val kind = it.getString(1) ?: ""
                 val pkg = it.getString(2) ?: ""
-                if (kind in contentKinds && pkg in blocked) continue
+                if (pkg.isNotBlank() && pkg in blocked) continue
                 out.add(
                     Ev(
                         it.getLong(0),
