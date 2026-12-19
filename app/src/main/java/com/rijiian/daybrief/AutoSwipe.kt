@@ -7,6 +7,10 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.view.accessibility.AccessibilityEvent
+import android.graphics.PixelFormat
+import android.view.Gravity
+import android.view.WindowManager
+import android.widget.TextView
 
 /** 你先向上滑，才接着滑。点屏幕、下滑、返回或离开当前应用就停。 */
 class AutoSwipe(private val service: AccessibilityService) {
@@ -18,6 +22,7 @@ class AutoSwipe(private val service: AccessibilityService) {
     private var handsOffUntil = 0L
     private var feedAt = 0L
     private var feedLines = emptyList<String>()
+    private var stopView: TextView? = null
     private val next = Runnable { step() }
 
     fun interrupt(why: String) {
@@ -25,10 +30,17 @@ class AutoSwipe(private val service: AccessibilityService) {
     }
 
     fun stop() {
-        if (!running) return
+        if (!running && stopView == null) return
         running = false
+        Notif.swipeRunning = false
+        hideStop()
         handler.removeCallbacks(next)
         show("自动上滑已停")
+    }
+
+    fun sync() {
+        val prefs = Prefs(service)
+        if (!prefs.monitoring || !prefs.autoSwipe || (running && kindOf(pkg) == null)) stop()
     }
 
     fun onEvent(event: AccessibilityEvent) {
@@ -54,7 +66,7 @@ class AutoSwipe(private val service: AccessibilityService) {
         val dir = direction(event)
         if (now < ignoreUntil) return
         if (running) {
-            if (dir == -1) userStop("向下滑")
+            if (dir < 0 && (eventPkg.isBlank() || eventPkg == pkg)) userStop("向下滑")
             return
         }
         if (dir == 1 || (dir == 0 && isX(eventPkg))) arm(eventPkg, now)
@@ -73,9 +85,11 @@ class AutoSwipe(private val service: AccessibilityService) {
         video = kind == "video"
         if (running) return
         running = true
+        Notif.swipeRunning = true
         val where = if (isX(eventPkg)) "时间线" else if (video) "视频" else "文章"
         note("上滑开始 ${shortPkg(eventPkg)} $where")
-        show("正在替你上滑，点一下就停")
+        showStop()
+        show("正在替你上滑，点下方「停止上滑」")
         schedule()
     }
 
@@ -148,7 +162,8 @@ class AutoSwipe(private val service: AccessibilityService) {
         if (prev.size < 3) return
         val shift = feedShift(prev, lines)
         if (running) {
-            if (shift < 0) userStop("向下滑")
+            val shared = prev.count { it in lines }
+            if (shift < 0 || shared == 0) userStop(if (shift < 0) "向下滑" else "画面变了")
             return
         }
         if (shift > 0) arm(eventPkg, now)
@@ -208,14 +223,8 @@ class AutoSwipe(private val service: AccessibilityService) {
 
     private fun kindOf(pkgName: String): String? {
         if (pkgName.isBlank() || Apps.isIgnored(pkgName)) return null
-        if (isX(pkgName)) return "feed"
-        val label = Apps.label(service, pkgName)
-        val cat = Apps.category(pkgName, label)
-        if (cat == "video") return "video"
-        if (cat == "browser") return "article"
-        val s = (pkgName + " " + label).lowercase()
-        if (s.contains("zhihu") || s.contains("知乎") || s.contains("weread") || s.contains("阅读") || s.contains("小说")) return "article"
-        return null
+        if (pkgName in Prefs(service).swipeOff) return null
+        return SwipeApps.kind(service, pkgName)
     }
 
     private fun allowed(): Boolean {
@@ -245,4 +254,84 @@ class AutoSwipe(private val service: AccessibilityService) {
     }
 
     private fun shortPkg(pkgName: String): String = pkgName.substringAfterLast('.').take(24)
+
+    private fun showStop() {
+        if (stopView != null) return
+        val wm = service.getSystemService(WindowManager::class.java) ?: return
+        val d = service.resources.displayMetrics.density
+        val btn = TextView(service).apply {
+            text = "停止上滑"
+            setTextColor(0xFFFFFFFF.toInt())
+            setBackgroundColor(0xE63A2A2A.toInt())
+            val p = (14 * d).toInt()
+            setPadding(p, (10 * d).toInt(), p, (10 * d).toInt())
+            textSize = 15f
+            setOnClickListener { userStop("停止按钮") }
+        }
+        val lp = WindowManager.LayoutParams(
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
+            PixelFormat.TRANSLUCENT,
+        ).apply {
+            gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
+            y = (148 * d).toInt()
+        }
+        try {
+            wm.addView(btn, lp)
+            stopView = btn
+        } catch (e: Exception) {
+            note("停止按钮没加上 ${e.message}")
+        }
+    }
+
+    private fun hideStop() {
+        val view = stopView ?: return
+        stopView = null
+        try {
+            service.getSystemService(WindowManager::class.java)?.removeView(view)
+        } catch (_: Exception) {
+        }
+    }
+}
+
+object SwipeApps {
+    fun kind(ctx: android.content.Context, pkgName: String): String? {
+        if (pkgName.isBlank() || Apps.isIgnored(pkgName)) return null
+        if (pkgName == "com.twitter.android" || pkgName.startsWith("com.twitter.") || pkgName == "com.x.android") return "feed"
+        val label = Apps.label(ctx, pkgName)
+        val cat = Apps.category(pkgName, label)
+        if (cat == "video") return "video"
+        if (cat == "browser") return "article"
+        val s = (pkgName + " " + label).lowercase()
+        if (label == "X" || label == "Twitter" || s.contains("twitter") || s.contains("推特")) return "feed"
+        if (s.contains("zhihu") || s.contains("知乎") || s.contains("weread") || s.contains("阅读") || s.contains("小说")) return "article"
+        return null
+    }
+
+    fun installed(ctx: android.content.Context): List<Pair<String, String>> {
+        val pm = ctx.packageManager
+        val out = LinkedHashMap<String, String>()
+        val apps = try {
+            pm.getInstalledApplications(0)
+        } catch (_: Exception) {
+            emptyList()
+        }
+        for (info in apps) {
+            val pkg = info.packageName ?: continue
+            if (pkg == ctx.packageName) continue
+            val label = try {
+                pm.getApplicationLabel(info)?.toString().orEmpty()
+            } catch (_: Exception) {
+                ""
+            }
+            if (kind(ctx, pkg) != null) out[pkg] = label.ifBlank { pkg.substringAfterLast('.') }
+        }
+        for (known in Store.knownApps()) {
+            if (known.pkg == ctx.packageName) continue
+            if (kind(ctx, known.pkg) != null) out.putIfAbsent(known.pkg, known.label)
+        }
+        return out.entries.sortedBy { it.value.lowercase() }.map { it.key to it.value }
+    }
 }

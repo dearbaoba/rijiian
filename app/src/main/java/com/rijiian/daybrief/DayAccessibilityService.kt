@@ -22,10 +22,7 @@ class DayAccessibilityService : AccessibilityService() {
     private val swipe = AutoSwipe(this)
     private var screenReceiver: BroadcastReceiver? = null
     private val prefWatch = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
-        if (key == "autoswipe" || key == "monitoring") {
-            val prefs = Prefs(this)
-            if (!prefs.autoSwipe || !prefs.monitoring) swipe.stop()
-        }
+        if (key == "autoswipe" || key == "monitoring" || key == "swipe_off") swipe.sync()
     }
     private var lastPkg = ""
     private var lastTitle = ""
@@ -65,6 +62,7 @@ class DayAccessibilityService : AccessibilityService() {
             info.motionEventSources = 0
         }
         serviceInfo = info
+        live = this
         getSharedPreferences("rijiian", MODE_PRIVATE).registerOnSharedPreferenceChangeListener(prefWatch)
         val filter = IntentFilter(Intent.ACTION_SCREEN_OFF)
         val rx = object : BroadcastReceiver() {
@@ -83,6 +81,7 @@ class DayAccessibilityService : AccessibilityService() {
     }
 
     override fun onDestroy() {
+        if (live === this) live = null
         flushHeld(System.currentTimeMillis())
         swipe.stop()
         screenReceiver?.let {
@@ -96,6 +95,14 @@ class DayAccessibilityService : AccessibilityService() {
         } catch (_: Exception) {
         }
         super.onDestroy()
+    }
+
+    companion object {
+        @Volatile private var live: DayAccessibilityService? = null
+
+        fun stopSwipe() {
+            live?.swipe?.interrupt("停止")
+        }
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {

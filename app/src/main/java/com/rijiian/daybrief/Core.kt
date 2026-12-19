@@ -241,6 +241,10 @@ class Prefs(ctx: Context) {
         get() = p.getInt("swipe_step", 20).coerceIn(8, 45)
         set(v) { p.edit().putInt("swipe_step", v.coerceIn(8, 45)).apply() }
 
+    var swipeOff: Set<String>
+        get() = p.getStringSet("swipe_off", emptySet())?.toSet() ?: emptySet()
+        set(v) { p.edit().putStringSet("swipe_off", v.toHashSet()).apply() }
+
     var grokKey: String
         get() = p.getString("grok_key", "") ?: ""
         set(v) { p.edit().putString("grok_key", v.trim()).apply() }

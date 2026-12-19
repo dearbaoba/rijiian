@@ -12,6 +12,8 @@ import androidx.core.app.NotificationCompat
 object Notif {
     const val CHANNEL_MONITOR = "monitor"
     const val MONITOR_ID = 7
+    const val ACTION_STOP_SWIPE = "com.rijiian.daybrief.STOP_SWIPE"
+    @Volatile var swipeRunning = false
 
     fun ensure(ctx: Context) {
         if (Build.VERSION.SDK_INT < 26) return
@@ -30,7 +32,7 @@ object Notif {
             Intent(ctx, MainActivity::class.java),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
-        return NotificationCompat.Builder(ctx, CHANNEL_MONITOR)
+        val note = NotificationCompat.Builder(ctx, CHANNEL_MONITOR)
             .setSmallIcon(R.drawable.ic_stat)
             .setContentTitle("日笺正在记录")
             .setContentText(text)
@@ -38,6 +40,15 @@ object Notif {
             .setOnlyAlertOnce(true)
             .setContentIntent(open)
             .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
-            .build()
+        if (swipeRunning) {
+            val stop = PendingIntent.getBroadcast(
+                ctx,
+                8,
+                Intent(ctx, SwipeStopReceiver::class.java),
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+            )
+            note.addAction(0, "停止上滑", stop)
+        }
+        return note.build()
     }
 }

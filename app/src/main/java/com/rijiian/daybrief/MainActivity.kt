@@ -83,6 +83,7 @@ class MainActivity : AppCompatActivity() {
         findViewById<View>(R.id.btn_share).setOnClickListener { share() }
         findViewById<View>(R.id.btn_toggle).setOnClickListener { toggle() }
         findViewById<View>(R.id.btn_apps).setOnClickListener { pickApps() }
+        findViewById<View>(R.id.btn_swipe_apps).setOnClickListener { pickSwipeApps() }
         findViewById<View>(R.id.btn_usage).setOnClickListener { open(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS)) }
         findViewById<View>(R.id.btn_a11y).setOnClickListener { open(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
         findViewById<View>(R.id.btn_play).setOnClickListener { open(Intent("android.settings.ACTION_NOTIFICATION_LISTENER_SETTINGS")) }
@@ -513,6 +514,60 @@ class MainActivity : AppCompatActivity() {
         box.layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, maxH)
         MaterialAlertDialogBuilder(this)
             .setTitle("纳入屏幕记录的应用")
+            .setView(box)
+            .setPositiveButton("完成", null)
+            .show()
+    }
+
+    private fun pickSwipeApps() {
+        val apps = SwipeApps.installed(this)
+        if (apps.isEmpty()) {
+            toast("这台手机上还没发现浏览器、短视频、阅读或 X")
+            return
+        }
+        val off = prefs.swipeOff
+        val pad = (16 * resources.displayMetrics.density).toInt()
+        val box = android.widget.ScrollView(this)
+        val col = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(pad, pad / 2, pad, pad / 2)
+        }
+        box.addView(col)
+        val note = TextView(this).apply {
+            text = "只列出能自动上滑的应用。打开才会接着滑，关掉的不再滑。"
+            setTextColor(getColor(R.color.muted))
+            textSize = 13f
+            setPadding(0, 0, 0, pad)
+        }
+        col.addView(note)
+        for ((pkg, label) in apps) {
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(0, pad / 3, 0, pad / 3)
+            }
+            val name = TextView(this).apply {
+                text = label
+                textSize = 15f
+                setTextColor(getColor(R.color.fg))
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            }
+            val sw = MaterialSwitch(this).apply {
+                isChecked = pkg !in off
+                setOnCheckedChangeListener { _, checked ->
+                    val next = prefs.swipeOff.toMutableSet()
+                    if (checked) next.remove(pkg) else next.add(pkg)
+                    prefs.swipeOff = next
+                }
+            }
+            row.addView(name)
+            row.addView(sw)
+            col.addView(row)
+        }
+        val maxH = (resources.displayMetrics.heightPixels * 0.62f).toInt()
+        box.layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, maxH)
+        MaterialAlertDialogBuilder(this)
+            .setTitle("启用自动上滑的应用")
             .setView(box)
             .setPositiveButton("完成", null)
             .show()

@@ -328,9 +328,17 @@
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
                         android:layout_marginTop="6dp"
-                        android:text="只在浏览器、短视频、阅读和 X 里生效。你先向上滑一次，页面真的滚动之后，日笺才按下面的间隔再滑一下。X 不报告滚动，所以要等时间线上的文字被你滑走。点按、打字、下滑、灭屏或离开该应用就停。不会接管触摸。"
+                        android:text="只在你选中的应用里生效。名单里只有浏览器、短视频、阅读和 X。你先向上滑一次，页面真的滚动之后才接着滑。正在滑时，屏幕下方和通知里都有「停止上滑」。点按、打字、下滑、返回或离开该应用也会停。不会接管触摸。"
                         android:textColor="@color/muted"
                         android:textSize="13sp" />
+
+                    <com.google.android.material.button.MaterialButton
+                        android:id="@+id/btn_swipe_apps"
+                        style="@style/Widget.Material3.Button.OutlinedButton"
+                        android:layout_width="match_parent"
+                        android:layout_height="48dp"
+                        android:layout_marginTop="10dp"
+                        android:text="选择自动上滑的应用" />
 
                     <TextView
                         android:id="@+id/swipe_gap_label"

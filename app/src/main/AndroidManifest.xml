@@ -90,6 +90,10 @@
         </provider>
 
         <receiver
+            android:name=".SwipeStopReceiver"
+            android:exported="false" />
+
+        <receiver
             android:name=".BriefingReceiver"
             android:exported="false" />
     </application>
