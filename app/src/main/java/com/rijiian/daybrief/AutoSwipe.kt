@@ -40,11 +40,14 @@ class AutoSwipe(private val service: AccessibilityService) {
                     -1 -> if (running) stop()
                 }
             }
+            AccessibilityEvent.TYPE_TOUCH_INTERACTION_START,
             AccessibilityEvent.TYPE_VIEW_CLICKED,
             AccessibilityEvent.TYPE_VIEW_LONG_CLICKED,
             AccessibilityEvent.TYPE_VIEW_TEXT_CHANGED,
             -> if (running && now >= ignoreUntil) stop()
-            AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED -> if (running && eventPkg.isNotBlank() && eventPkg != pkg && !Apps.isIgnored(eventPkg)) stop()
+            AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED,
+            AccessibilityEvent.TYPE_WINDOWS_CHANGED,
+            -> if (running && now >= ignoreUntil && leftPage(eventPkg)) stop()
         }
     }
 
@@ -92,11 +95,16 @@ class AutoSwipe(private val service: AccessibilityService) {
             moveTo(x, y0)
             lineTo(x, y1)
         }
-        ignoreUntil = System.currentTimeMillis() + duration + 700
+        ignoreUntil = System.currentTimeMillis() + duration + 1_200
         val gesture = GestureDescription.Builder()
             .addStroke(GestureDescription.StrokeDescription(path, 0, duration))
             .build()
         return service.dispatchGesture(gesture, null, null)
+    }
+
+    private fun leftPage(eventPkg: String): Boolean {
+        if (eventPkg.isBlank() || eventPkg == pkg) return false
+        return !Apps.isIgnored(eventPkg)
     }
 
     private fun direction(event: AccessibilityEvent): Int {
