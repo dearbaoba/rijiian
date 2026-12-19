@@ -21,12 +21,23 @@ object GrokBrief {
         .build()
 
     fun write(key: String, events: List<Ev>, now: Long, step: (String) -> Unit): String {
-        val notes = pack(events)
-        step("第 1 步 · 整理材料\n从这一天的记录里抽出 ${notes.length} 个字，准备提交。")
-        if (notes.length < 30) throw IllegalStateException("这一天没有足够的屏幕文字，Grok 没法写")
+        val packed = pack(events)
+        step("第 1 步 · 筛选材料\n原始 ${packed.raw} 条。去掉按钮、重复滚动和过短的碎片后，留下 ${packed.kept} 条、${packed.text.length} 个字。")
+        if (packed.text.length < 30) throw IllegalStateException("这一天筛完后没有值得提交的内容")
         val date = Times.dateLabel(now)
-        val system = "你在根据一个人当天手机上真实出现过的文字，写一篇中文生活简报。只写材料里有的事，不要编造，不要写每个应用用了多久，不要列条目。保留值得记住的原话、文章大意、视频、聊天和输入。材料里如果还有密码、验证码或银行卡号，不要写出来。用几段话写成日记。最后单独一行，以「如果只留一句：」开头。"
-        val user = "日期：$date\n\n材料：\n$notes"
+        val system = """
+            你是这个人的日记编辑。材料是他当天手机上筛过的文字，每行以时间开头，并标了「看到」「写下」「搜索」「在播」或「打开」。这些已经去掉了按钮和重复，但仍然可能有碎片。
+
+            写成一份中文简报，遵守这些规则：
+            1. 先把同一件事并成一个主题。主题可以是一篇文章、一段聊天、一条视频、一次搜索，或他写下的一件事。不要按应用名罗列，不要写用了多久。
+            2. 主题按它第一次出现的时间排列。每个主题用一行小标题，小标题里写上大致时间。
+            3. 小标题下面用一段话，按时间把这件事说完：先看到什么，后来又出现什么，他写下或发出了什么。抓住谁、什么事、最有分量的一句原话、文章或视频到底在讲什么。
+            4. 只写材料里有的。看不懂的碎片丢掉，不要编，不要把按钮和广告写成生活。
+            5. 密码、验证码、银行卡号不要出现。
+            6. 不要用项目符号，不要写「第1条」。主题之间空一行。
+            7. 最后单独一行，以「如果只留一句：」开头，只留今天最值得记住的一件事。
+        """.trimIndent()
+        val user = "日期：$date\n\n下面是筛过的材料。请按要求归纳。\n\n${packed.text}"
         step("第 2 步 · 提交的内容\n$user")
         val text = call(key.trim(), system, user, step).trim()
         if (text.length < 20) throw IllegalStateException("Grok 没有返回正文")
@@ -36,21 +47,94 @@ object GrokBrief {
         return done
     }
 
-    private fun pack(events: List<Ev>): String {
-        val sb = StringBuilder()
-        for (e in events) {
-            if (e.kind == "session") continue
-            val bit = (e.detail.ifBlank { e.title }).replace("\n", " ").trim()
-            if (bit.length < 2) continue
-            if (sb.isNotEmpty()) sb.append('\n')
-            sb.append(hm(e.ts))
-            sb.append(' ')
-            sb.append(e.label.ifBlank { "手机" })
-            sb.append(' ')
-            sb.append(bit.take(500))
-            if (sb.length > 12_000) break
+    private class Packed(val text: String, val raw: Int, val kept: Int)
+
+    private class Line(val ts: Long, val label: String, val kind: String, var text: String)
+
+    private val chrome = setOf(
+        "首页", "发现", "推荐", "消息", "我的", "关注", "朋友", "取消", "确定", "返回", "分享",
+        "评论", "点赞", "搜索", "更多", "设置", "允许", "拒绝", "发送", "拍摄", "直播", "商城",
+        "精选", "主页", "Home", "转发", "收藏", "私信", "粉丝", "展开", "全文", "关闭",
+    )
+
+    private fun pack(events: List<Ev>): Packed {
+        var raw = 0
+        val lines = ArrayList<Line>()
+        for (e in events.sortedBy { it.ts }) {
+            if (e.kind !in setOf("read", "type", "search", "media", "window")) continue
+            val rawText = (if (e.kind == "window") e.title else e.detail.ifBlank { e.title })
+                .replace(Regex("\\s+"), " ")
+                .trim()
+            if (rawText.isEmpty()) continue
+            raw++
+            val text = clean(e.kind, rawText, e.label) ?: continue
+            val recent = lines.lastOrNull { it.label == (e.label.ifBlank { "手机" }) && e.ts - it.ts < 20 * 60_000 }
+            if (recent != null && sameMatter(recent.text, text)) {
+                if (text.length > recent.text.length && recent.kind == e.kind) recent.text = text
+                continue
+            }
+            if (lines.any { it.text == text }) continue
+            lines.add(Line(e.ts, e.label.ifBlank { "手机" }, e.kind, text))
         }
-        return sb.toString()
+        val chosen = if (lines.sumOf { it.text.length } > 7_000) trim(lines) else lines
+        val body = chosen.sortedBy { it.ts }.joinToString("\n") {
+            "${hm(it.ts)} ${tag(it.kind)} ${it.label} ${it.text}"
+        }
+        return Packed(body, raw, chosen.size)
+    }
+
+    private fun clean(kind: String, text: String, label: String): String? {
+        if (text in chrome || text == label) return null
+        if (kind == "type" && text.toIntOrNull() != null) return null
+        if (kind == "window" && (text.length !in 4..36 || chrome.any { text == it })) return null
+        val han = text.count { it.code in 0x4E00..0x9FFF }
+        if (kind != "media" && han < 2 && text.length < 12) return null
+        if (text.length < 4) return null
+        if (text.length < 18 && chrome.any { text.contains(it) }) return null
+        val cut = if (kind == "read" && text.length > 240) text.take(240) + "…" else text.take(360)
+        return cut
+    }
+
+    private fun sameMatter(a: String, b: String): Boolean {
+        if (a == b) return true
+        val left = a.take(24)
+        val right = b.take(24)
+        if (left.length >= 12 && (a.contains(right) || b.contains(left))) return true
+        return false
+    }
+
+    private fun trim(lines: List<Line>): List<Line> {
+        val ranked = lines.sortedByDescending { score(it) }
+        val kept = ArrayList<Line>()
+        var size = 0
+        for (line in ranked) {
+            if (size + line.text.length > 7_000 && kept.isNotEmpty()) continue
+            kept.add(line)
+            size += line.text.length
+        }
+        return kept
+    }
+
+    private fun score(line: Line): Int {
+        var n = when (line.kind) {
+            "type" -> 40
+            "search" -> 28
+            "media" -> 22
+            "window" -> 10
+            else -> 16
+        }
+        n += line.text.count { it.code in 0x4E00..0x9FFF }.coerceAtMost(80) / 4
+        if (line.text.any { it in "，。？！；：" }) n += 8
+        if (line.text.length in 16..120) n += 6
+        return n
+    }
+
+    private fun tag(kind: String) = when (kind) {
+        "type" -> "写下"
+        "search" -> "搜索"
+        "media" -> "在播"
+        "window" -> "打开"
+        else -> "看到"
     }
 
     private fun hm(ts: Long): String {
@@ -112,7 +196,7 @@ object GrokBrief {
                 .url(url)
                 .header("Authorization", "Bearer $key")
                 .header("Accept", "application/json")
-                .header("User-Agent", "Rijian/1.0.15")
+                .header("User-Agent", "Rijian/1.0.16")
                 .post(payload.toString().toRequestBody(jsonType))
                 .build()
             try {
