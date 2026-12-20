@@ -311,41 +311,84 @@ class DayAccessibilityService : AccessibilityService() {
     private fun maybeSkipAd(pkg: String) {
         if (pkg != "com.tencent.mm") return
         val now = System.currentTimeMillis()
-        if (now - lastAdTry < 450) return
+        if (now - lastAdTry < 160) return
         lastAdTry = now
-        val roots = ArrayList<AccessibilityNodeInfo>()
-        try {
-            for (w in windows.orEmpty()) {
-                val r = w.root ?: continue
-                if (r.packageName?.toString() == "com.tencent.mm") roots.add(r) else r.recycle()
-            }
-        } catch (_: Exception) {
-        }
-        if (roots.isEmpty()) {
-            val r = rootInActiveWindow ?: return
-            roots.add(r)
-        }
+        val root = rootInActiveWindow ?: return
         var tapped = false
         try {
-            for (root in roots) {
-                if (skipIn(root)) {
-                    tapped = true
-                    break
-                }
-            }
+            if (root.packageName?.toString() == "com.tencent.mm" && skipIn(root)) tapped = true
         } catch (_: Exception) {
         } finally {
-            for (r in roots) {
-                try {
-                    r.recycle()
-                } catch (_: Exception) {
-                }
+            try {
+                root.recycle()
+            } catch (_: Exception) {
             }
         }
         if (tapped) suppressClickUntil = now + 900
     }
 
     private fun skipIn(root: AccessibilityNodeInfo): Boolean {
+        val dm = resources.displayMetrics
+        val sw = dm.widthPixels
+        val sh = dm.heightPixels
+        var sawAd = false
+        var sawOffer = false
+        var skip: Rect? = null
+        var seen = 0
+        fun walk(node: AccessibilityNodeInfo?, depth: Int) {
+            if (node == null || depth > 16 || seen > 320) return
+            if (sawAd && sawOffer) return
+            seen++
+            val label = nodeLabel(node)
+            if (label.length in 1..12) {
+                if (!sawAd && label.contains("广告") && label.length <= 8) sawAd = true
+                if (!sawOffer && label.length <= 8 && isOffer(label)) {
+                    val rect = Rect()
+                    node.getBoundsInScreen(rect)
+                    if (rect.width() > sw * 0.35) sawOffer = true
+                }
+                if (skip == null && label.contains("跳过")) {
+                    val rect = Rect()
+                    node.getBoundsInScreen(rect)
+                    if (rect.centerY() < sh * 0.25 && rect.width() in 9 until (sw * 0.6).toInt()) skip = Rect(rect)
+                }
+            }
+            val n = minOf(node.childCount, 16)
+            for (i in 0 until n) {
+                if (sawAd && sawOffer) return
+                val child = node.getChild(i) ?: continue
+                try {
+                    walk(child, depth + 1)
+                } finally {
+                    try {
+                        child.recycle()
+                    } catch (_: Exception) {
+                    }
+                }
+            }
+        }
+        walk(root, 0)
+        val skipAt = skip
+        if (skipAt != null && sawAd) {
+            tap(skipAt.centerX().toFloat(), skipAt.centerY().toFloat())
+            return true
+        }
+        if (sawAd && sawOffer) {
+            tap(sw * 0.893f, sh * 0.248f)
+            RunLog.line("关掉广告叉")
+            return true
+        }
+        return false
+    }
+
+    private fun isOffer(label: String): Boolean {
+        return label.contains("了解更多") || label.contains("了解详情") || label.contains("领取优惠") ||
+            label.contains("立即购买") || label.contains("立即抢购") || label.contains("立即领取") ||
+            label.contains("立即下载") || label.contains("查看详情") || label.contains("去看看") ||
+            label.contains("免费领取")
+    }
+
+    private fun skipInSlow(root: AccessibilityNodeInfo): Boolean {
         val skips = root.findAccessibilityNodeInfosByText("跳过").orEmpty()
         val ads = root.findAccessibilityNodeInfosByText("广告").orEmpty()
         val zeros = root.findAccessibilityNodeInfosByText("0秒").orEmpty()
