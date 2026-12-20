@@ -163,8 +163,7 @@ class AutoSwipe(private val service: AccessibilityService) {
         if (prev.size < 3) return
         val shift = feedShift(prev, lines)
         if (running) {
-            val shared = prev.count { it in lines }
-            if (shift < 0 || shared == 0) userStop(if (shift < 0) "向下滑" else "画面变了")
+            if (shift < 0) userStop("向下滑")
             return
         }
         if (shift > 0) arm(eventPkg, now)
@@ -172,7 +171,11 @@ class AutoSwipe(private val service: AccessibilityService) {
 
     private fun feedShift(prev: List<String>, next: List<String>): Int {
         if (prev.first() == next.first()) return 0
-        if (prev.count { it in next } < 2) return 0
+        val shared = prev.count { it in next }
+        if (shared < 2) {
+            // 向上甩过一整屏时，旧句子会全部离开。这不是换了一个页面。
+            return if (shared == 0 && prev.size >= 4 && next.size >= 4) 1 else 0
+        }
         val rose = prev.indexOf(next.first())
         if (rose >= 2) return 1
         val sank = next.indexOf(prev.first())
