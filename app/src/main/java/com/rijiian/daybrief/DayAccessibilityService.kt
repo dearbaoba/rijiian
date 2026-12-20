@@ -40,6 +40,9 @@ class DayAccessibilityService : AccessibilityService() {
     private var suppressClickUntil = 0L
     private var viewOriginalUntil = 0L
     private var sendOriginalUntil = 0L
+    private var viewOriginalTries = 0
+    private var sendOriginalTries = 0
+    private var lastWxClass = ""
     private val typeText = HashMap<String, String>()
     private val typeFlush = HashMap<String, Runnable>()
     private var searchTask: Runnable? = null
@@ -116,6 +119,17 @@ class DayAccessibilityService : AccessibilityService() {
             }
             swipe.onEvent(event)
             val pkgNow = event.packageName?.toString().orEmpty()
+            if (pkgNow == "com.tencent.mm" && event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
+                val cls = event.className?.toString().orEmpty()
+                if (cls.isNotBlank() && cls != lastWxClass && !cls.startsWith("android.")) {
+                    lastWxClass = cls
+                    viewOriginalTries = 0
+                    sendOriginalTries = 0
+                    viewOriginalUntil = 0L
+                    sendOriginalUntil = 0L
+                    RunLog.line("微信界面 ${cls.substringAfterLast('.')}")
+                }
+            }
             if (pkgNow.isNotBlank()) maybeSkipAd(pkgNow)
             when (event.eventType) {
                 AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED -> onWindow(event)
@@ -362,7 +376,7 @@ class DayAccessibilityService : AccessibilityService() {
     private fun imageIn(root: AccessibilityNodeInfo): Boolean {
         val nodes = root.findAccessibilityNodeInfosByText("原图").orEmpty()
         try {
-            val sh = resources.displayMetrics.heightPixels
+            val height = resources.displayMetrics.heightPixels
             var view: AccessibilityNodeInfo? = null
             var viewRect = Rect()
             var send: AccessibilityNodeInfo? = null
@@ -375,12 +389,13 @@ class DayAccessibilityService : AccessibilityService() {
                 if (label.contains("查看原图") && label.length <= 20) {
                     view = n
                     viewRect = rect
-                } else if (!label.contains("查看") && label.startsWith("原图") && label.length <= 14 && rect.centerY() > sh * 0.72) {
+                } else if (!label.contains("查看") && label.startsWith("原图") && label.length <= 14 && rect.centerY() > height * 0.72) {
                     send = n
                     sendRect = rect
                 }
             }
             val now = System.currentTimeMillis()
+            val (sw, sh) = screen()
             if (view != null && now >= viewOriginalUntil) {
                 press(view, viewRect)
                 viewOriginalUntil = now + 1_200
@@ -393,6 +408,25 @@ class DayAccessibilityService : AccessibilityService() {
                 press(send, sendRect)
                 sendOriginalUntil = now + 2_500
                 RunLog.line("勾选原图")
+                return true
+            }
+            val cls = lastWxClass
+            if (viewOriginalTries < 2 && now >= viewOriginalUntil && isImageViewer(cls)) {
+                val x = sw * 0.148f
+                val y = sh * 0.946f
+                tap(x, y)
+                viewOriginalTries += 1
+                viewOriginalUntil = now + 900
+                RunLog.line("查看原图 ${x.toInt()},${y.toInt()}")
+                return true
+            }
+            if (sendOriginalTries < 1 && now >= sendOriginalUntil && cls.contains("AlbumPreview")) {
+                val x = sw * 0.50f
+                val y = sh * 0.934f
+                tap(x, y)
+                sendOriginalTries += 1
+                sendOriginalUntil = now + 2_500
+                RunLog.line("勾选原图 ${x.toInt()},${y.toInt()}")
                 return true
             }
             return false
@@ -457,9 +491,7 @@ class DayAccessibilityService : AccessibilityService() {
         val ads = root.findAccessibilityNodeInfosByText("广告").orEmpty()
         try {
             if (ads.none { val label = nodeLabel(it); label.contains("广告") && label.length <= 8 }) return false
-            val dm = resources.displayMetrics
-            val sw = dm.widthPixels
-            val sh = dm.heightPixels
+            val (sw, sh) = screen()
             var popup = false
             for (n in ads) {
                 val label = nodeLabel(n)
@@ -735,6 +767,22 @@ class DayAccessibilityService : AccessibilityService() {
         val text = node.text?.toString()?.trim().orEmpty()
         val desc = node.contentDescription?.toString()?.trim().orEmpty()
         return if (text.isNotEmpty()) text else desc
+    }
+
+    private fun isImageViewer(cls: String): Boolean {
+        return cls.contains("ImageGallery") || cls.contains("SnsBrowse") || cls.contains("SnsGallery") || cls.contains("MediaGallery")
+    }
+
+    private fun screen(): Pair<Int, Int> {
+        val wm = getSystemService(WINDOW_SERVICE) as android.view.WindowManager
+        if (Build.VERSION.SDK_INT >= 30) {
+            val bounds = wm.currentWindowMetrics.bounds
+            return bounds.width() to bounds.height()
+        }
+        val point = android.graphics.Point()
+        @Suppress("DEPRECATION")
+        wm.defaultDisplay.getRealSize(point)
+        return point.x to point.y
     }
 
     private fun tap(x: Float, y: Float) {
