@@ -233,6 +233,14 @@ class Prefs(ctx: Context) {
         get() = p.getBoolean("autoswipe", false)
         set(v) { p.edit().putBoolean("autoswipe", v).apply() }
 
+    var wechatAd: Boolean
+        get() = p.getBoolean("wechat_ad", true)
+        set(v) { p.edit().putBoolean("wechat_ad", v).apply() }
+
+    var wechatOriginal: Boolean
+        get() = p.getBoolean("wechat_original", true)
+        set(v) { p.edit().putBoolean("wechat_original", v).apply() }
+
     var swipeGapSec: Int
         get() = p.getInt("swipe_gap", 5).coerceIn(1, 15)
         set(v) { p.edit().putInt("swipe_gap", v.coerceIn(1, 15)).apply() }

@@ -312,6 +312,8 @@ class DayAccessibilityService : AccessibilityService() {
 
     private fun maybeSkipAd(pkg: String) {
         if (pkg != "com.tencent.mm") return
+        val prefs = Prefs(this)
+        if (!prefs.wechatAd && !prefs.wechatOriginal) return
         val now = System.currentTimeMillis()
         if (now - lastAdTry < 160) return
         lastAdTry = now
@@ -329,13 +331,15 @@ class DayAccessibilityService : AccessibilityService() {
         }
         var tapped = false
         try {
-            for (root in roots) {
-                if (skipIn(root)) {
-                    tapped = true
-                    break
+            if (prefs.wechatAd) {
+                for (root in roots) {
+                    if (skipIn(root)) {
+                        tapped = true
+                        break
+                    }
                 }
             }
-            if (!tapped) {
+            if (!tapped && prefs.wechatOriginal) {
                 for (root in roots) {
                     if (imageIn(root)) {
                         tapped = true
