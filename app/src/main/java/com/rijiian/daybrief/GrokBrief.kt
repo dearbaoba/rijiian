@@ -24,7 +24,7 @@ object GrokBrief {
 1. 先把同一件事并成一个主题。主题可以是一篇文章、一段聊天、一条视频、一次搜索，或他写下的一件事。不要按应用名罗列，不要写用了多久。
 2. 主题按它第一次出现的时间排列。每个主题用一行小标题，小标题里写上大致时间。
 3. 小标题下面用一段话，按时间把这件事说完：先看到什么，后来又出现什么，他写下或发出了什么。抓住谁、什么事、最有分量的一句原话、文章或视频到底在讲什么。材料里的「停留N秒」是他在这一屏停了多久，停得越久越说明他在意，优先写这些；只有一两秒的扫过可以不写。
-4. 只写附件里有的。看不懂的碎片、广告和「跳过」丢掉，不要编。附件很长也要看完，不要只写开头。
+4. 只写材料里有的。看不懂的碎片、广告和「跳过」丢掉，不要编。材料按小时分段时，每一个有内容的小时都要写到，白天不能整段空着，不要只写凌晨和夜里。
 5. 密码、验证码、银行卡号不要出现。
 6. 不要用项目符号，不要写「第1条」。主题之间空一行。
 7. 最后单独一行，以「如果只留一句：」开头，只留今天最值得记住的一件事。"""
@@ -45,10 +45,11 @@ object GrokBrief {
         val date = Times.dateLabel(now)
         val day = Times.dayKey(now)
         val system = promptTemplate.trim().ifBlank { defaultPrompt }
-        val prompt = "日期：$date\n\n附件是这一天初筛后的全部材料，文件名 rijiian-$day.txt，已按时间排好。请按上面的提示词归纳，不要漏掉后半段。"
-        val head = packed.text.take(800)
-        step("第 2 步 · 打包文件\nrijiian-$day.txt\n${packed.kept} 条，${packed.text.length} 字。\n\n这次提交的提示词：\n$system\n\n附带说明：\n$prompt\n\n文件开头：\n$head")
-        val text = call(key.trim(), system, prompt, packed.text, "rijiian-$day.txt", step).trim()
+        val covered = coverHours(packed.text)
+        val prompt = "日期：$date\n\n材料已按小时标成【08:00】这样的段，从早到晚排好。每一个有内容的小时都要在简报里出现，白天不能整段空着，不要只写开头和结尾。"
+        val head = covered.take(800)
+        step("第 2 步 · 打包文件\nrijiian-$day.txt\n${packed.kept} 条收成 ${covered.length} 字，覆盖 ${hourList(covered)}。\n原文 ${packed.text.length} 字，太长时模型会丢掉中间，所以每个小时只留停得最久的几条。\n\n这次提交的提示词：\n$system\n\n附带说明：\n$prompt\n\n文件开头：\n$head")
+        val text = call(key.trim(), system, prompt, covered, "rijiian-$day.txt", step).trim()
         if (text.length < 20) throw IllegalStateException("Grok 没有返回正文")
         val body = if (text.startsWith("日笺")) text else "日笺 · $date\n\n$text"
         val done = if (body.contains("由 Grok")) body else "$body\n\n—— 由 Grok 根据这台手机上的记录写成"
@@ -93,6 +94,40 @@ object GrokBrief {
             "${hm(it.ts)} ${tag(it.kind)} ${it.label}$stay ${it.text}"
         }
         return Packed(body, raw, lines.size)
+    }
+
+    private fun coverHours(text: String): String {
+        val rows = text.lines().filter { it.length >= 6 && it[2] == ':' }
+        if (rows.isEmpty() || text.length < 12_000) return text
+        val byHour = rows.groupBy { it.take(2).toIntOrNull() ?: -1 }
+        val out = ArrayList<String>()
+        for (hour in 0..23) {
+            val items = byHour[hour] ?: continue
+            val picked = ArrayList<String>()
+            var budget = 1_800
+            for (line in items.sortedByDescending { dwellOf(it) * 1_000 + it.length }) {
+                if (picked.isNotEmpty() && budget <= 0) break
+                picked.add(line)
+                budget -= line.length
+            }
+            out.add("【%02d:00】".format(hour))
+            out.addAll(picked.sorted())
+        }
+        return if (out.isEmpty()) text else out.joinToString("\n")
+    }
+
+    private fun dwellOf(line: String): Int {
+        val mark = "停留"
+        val at = line.indexOf(mark)
+        if (at < 0) return 0
+        val tail = line.substring(at + mark.length)
+        val n = tail.takeWhile { it.isDigit() }
+        return n.toIntOrNull() ?: 0
+    }
+
+    private fun hourList(text: String): String {
+        val hours = Regex("【(\\d{2}):00】").findAll(text).map { it.groupValues[1] + "点" }.toList()
+        return if (hours.isEmpty()) "全天" else hours.joinToString("、")
     }
 
     private fun clean(kind: String, text: String, label: String): String? {
