@@ -418,16 +418,16 @@ class DayAccessibilityService : AccessibilityService() {
                 RunLog.line("关掉广告叉")
                 return true
             }
-            val offer = offerRect(root)
-            val badge = ads.mapNotNull { badgeRect(it, sw, sh) }.minByOrNull { it.width() * it.height() }
+            val offer = offerRect(root) ?: return false
+            val badge = popupBadge(ads, offer, sw, sh)
             var guessX = 0f
             var guessY = 0f
-            if (offer != null && badge != null) {
-                val card = cardAround(badgeNode(ads, sw, sh), sw)
+            if (badge != null) {
+                val card = cardAround(badge, sw, sh)
                 if (card != null) {
                     val d = resources.displayMetrics.density
-                    guessX = (card.right - 4 * d).coerceIn(sw * 0.72f, sw - 12f)
-                    guessY = (card.top - 20 * d).coerceIn(sh * 0.16f, sh * 0.48f)
+                    guessX = (card.right + 16 * d).coerceIn(sw * 0.78f, sw - 18 * d)
+                    guessY = (card.top - 12 * d).coerceIn(sh * 0.18f, sh * 0.46f)
                 }
             }
             if (offer != null) {
@@ -440,7 +440,7 @@ class DayAccessibilityService : AccessibilityService() {
             }
             if (guessX > 0f) {
                 tap(guessX, guessY)
-                RunLog.line("关掉广告叉")
+                RunLog.line("关掉广告叉 ${guessX.toInt()},${guessY.toInt()}")
                 return true
             }
             return false
@@ -495,18 +495,22 @@ class DayAccessibilityService : AccessibilityService() {
     }
 
     private fun offerRect(root: AccessibilityNodeInfo): Rect? {
-        val words = listOf("领取优惠", "立即领取", "立即下载", "马上下载", "了解详情")
+        val words = listOf("领取优惠", "立即购买", "立即抢购", "立即领取", "立即下载", "马上下载", "马上抢", "了解详情")
         val found = ArrayList<AccessibilityNodeInfo>()
+        var best: Rect? = null
         try {
             for (word in words) found += root.findAccessibilityNodeInfosByText(word).orEmpty()
+            val sw = resources.displayMetrics.widthPixels
             for (n in found) {
                 val label = nodeLabel(n)
-                if (words.none { label.contains(it) } || label.length > 12) continue
+                if (label.length > 12) continue
+                if (words.none { label.contains(it) }) continue
                 val rect = Rect()
                 n.getBoundsInScreen(rect)
-                if (rect.width() > resources.displayMetrics.widthPixels * 0.35) return rect
+                if (rect.width() < sw * 0.35) continue
+                if (best == null || rect.width() > best.width()) best = rect
             }
-            return null
+            return best
         } finally {
             for (n in found) {
                 try {
@@ -515,6 +519,21 @@ class DayAccessibilityService : AccessibilityService() {
                 }
             }
         }
+    }
+
+    private fun popupBadge(ads: List<AccessibilityNodeInfo>, offer: Rect, sw: Int, sh: Int): AccessibilityNodeInfo? {
+        var best: AccessibilityNodeInfo? = null
+        var bestTop = Int.MAX_VALUE
+        for (n in ads) {
+            val rect = badgeRect(n, sw, sh) ?: continue
+            if (rect.centerY() > offer.top) continue
+            if (rect.centerY() < sh * 0.12 || rect.centerY() > sh * 0.62) continue
+            if (rect.top < bestTop) {
+                best = n
+                bestTop = rect.top
+            }
+        }
+        return best
     }
 
     private fun badgeRect(node: AccessibilityNodeInfo, sw: Int, sh: Int): Rect? {
@@ -530,25 +549,26 @@ class DayAccessibilityService : AccessibilityService() {
         return ads.firstOrNull { badgeRect(it, sw, sh) != null }
     }
 
-    private fun cardAround(node: AccessibilityNodeInfo?, sw: Int): Rect? {
+    private fun cardAround(node: AccessibilityNodeInfo?, sw: Int, sh: Int): Rect? {
         if (node == null) return null
         var cur = node.parent ?: return null
-        var best: Rect? = null
         var hops = 0
         while (hops < 6) {
             val rect = Rect()
             cur.getBoundsInScreen(rect)
-            if (rect.width() > sw * 0.55 && rect.height() > 120) best = Rect(rect)
+            val cardLike = rect.width() > sw * 0.55 && rect.width() < sw * 0.94 &&
+                rect.height() in 160..(sh * 0.78).toInt()
             val parent = cur.parent
             try {
                 cur.recycle()
             } catch (_: Exception) {
             }
+            if (cardLike) return rect
             if (parent == null) break
             cur = parent
             hops++
         }
-        return best
+        return null
     }
 
     private fun nodeLabel(node: AccessibilityNodeInfo): String {
