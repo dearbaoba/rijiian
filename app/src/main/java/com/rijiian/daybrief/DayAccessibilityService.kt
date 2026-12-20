@@ -419,31 +419,21 @@ class DayAccessibilityService : AccessibilityService() {
                 return true
             }
             val offer = offerRect(root) ?: return false
-            val badge = popupBadge(ads, offer, sw, sh)
-            var guessX = 0f
-            var guessY = 0f
-            if (badge != null) {
-                val card = cardAround(badge, sw, sh)
-                if (card != null) {
-                    val d = resources.displayMetrics.density
-                    guessX = (card.right + 16 * d).coerceIn(sw * 0.78f, sw - 18 * d)
-                    guessY = (card.top - 12 * d).coerceIn(sh * 0.18f, sh * 0.46f)
-                }
-            }
-            if (offer != null) {
-                val corner = topRightControl(root, sw, sh)
-                if (corner != null) {
+            val corner = topRightControl(root, sw, sh)
+            if (corner != null && closeZone(corner, sw, sh)) {
+                val nx = corner.centerX() / sw.toFloat()
+                val ny = corner.centerY() / sh.toFloat()
+                if (nx in 0.82f..0.95f && ny in 0.18f..0.32f) {
                     tap(corner.centerX().toFloat(), corner.centerY().toFloat())
-                    RunLog.line("关掉广告叉")
+                    RunLog.line("关掉广告叉 ${corner.centerX()},${corner.centerY()}")
                     return true
                 }
             }
-            if (guessX > 0f) {
-                tap(guessX, guessY)
-                RunLog.line("关掉广告叉 ${guessX.toInt()},${guessY.toInt()}")
-                return true
-            }
-            return false
+            val x = sw * 0.893f
+            val y = sh * 0.248f
+            tap(x, y)
+            RunLog.line("关掉广告叉 ${x.toInt()},${y.toInt()}")
+            return true
         } finally {
             for (n in labeled) {
                 try {
@@ -495,7 +485,7 @@ class DayAccessibilityService : AccessibilityService() {
     }
 
     private fun offerRect(root: AccessibilityNodeInfo): Rect? {
-        val words = listOf("领取优惠", "立即购买", "立即抢购", "立即领取", "立即下载", "马上下载", "马上抢", "了解详情")
+        val words = listOf("了解更多", "了解详情", "领取优惠", "立即购买", "立即抢购", "立即领取", "立即下载", "马上下载", "马上抢", "查看详情", "去看看", "立即打开", "免费领取")
         val found = ArrayList<AccessibilityNodeInfo>()
         var best: Rect? = null
         try {
