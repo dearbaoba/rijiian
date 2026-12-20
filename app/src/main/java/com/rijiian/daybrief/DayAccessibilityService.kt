@@ -38,6 +38,8 @@ class DayAccessibilityService : AccessibilityService() {
     private var heldSavedSec = 0
     private var lastAdTry = 0L
     private var suppressClickUntil = 0L
+    private var viewOriginalUntil = 0L
+    private var sendOriginalUntil = 0L
     private val typeText = HashMap<String, String>()
     private val typeFlush = HashMap<String, Runnable>()
     private var searchTask: Runnable? = null
@@ -176,7 +178,7 @@ class DayAccessibilityService : AccessibilityService() {
         if (now - lastClickAt < 700) return
         val raw = event.text?.mapNotNull { it?.toString() }?.joinToString("")?.trim().orEmpty()
             .ifEmpty { event.contentDescription?.toString()?.trim().orEmpty() }
-        if (now < suppressClickUntil && raw.contains("跳过")) return
+        if (now < suppressClickUntil && (raw.contains("跳过") || raw.contains("原图"))) return
         if (raw.length !in 1..16) return
         if (Redact.sensitive(false, raw)) return
         if (raw.all { it.isDigit() }) return
@@ -333,6 +335,14 @@ class DayAccessibilityService : AccessibilityService() {
                     break
                 }
             }
+            if (!tapped) {
+                for (root in roots) {
+                    if (imageIn(root)) {
+                        tapped = true
+                        break
+                    }
+                }
+            }
         } catch (_: Exception) {
         } finally {
             for (r in roots) {
@@ -343,6 +353,100 @@ class DayAccessibilityService : AccessibilityService() {
             }
         }
         if (tapped) suppressClickUntil = now + 900
+    }
+
+    private fun imageIn(root: AccessibilityNodeInfo): Boolean {
+        val nodes = root.findAccessibilityNodeInfosByText("原图").orEmpty()
+        try {
+            val sh = resources.displayMetrics.heightPixels
+            var view: AccessibilityNodeInfo? = null
+            var viewRect = Rect()
+            var send: AccessibilityNodeInfo? = null
+            var sendRect = Rect()
+            for (n in nodes) {
+                val label = nodeLabel(n)
+                val rect = Rect()
+                n.getBoundsInScreen(rect)
+                if (rect.width() < 8 || rect.height() < 8) continue
+                if (label.contains("查看原图") && label.length <= 20) {
+                    view = n
+                    viewRect = rect
+                } else if (!label.contains("查看") && label.startsWith("原图") && label.length <= 14 && rect.centerY() > sh * 0.72) {
+                    send = n
+                    sendRect = rect
+                }
+            }
+            val now = System.currentTimeMillis()
+            if (view != null && now >= viewOriginalUntil) {
+                press(view, viewRect)
+                viewOriginalUntil = now + 1_200
+                RunLog.line("查看原图")
+                return true
+            }
+            if (send != null && now >= sendOriginalUntil) {
+                val on = checked(send)
+                if (on == true) return false
+                press(send, sendRect)
+                sendOriginalUntil = now + 2_500
+                RunLog.line("勾选原图")
+                return true
+            }
+            return false
+        } finally {
+            for (n in nodes) {
+                try {
+                    n.recycle()
+                } catch (_: Exception) {
+                }
+            }
+        }
+    }
+
+    private fun checked(node: AccessibilityNodeInfo): Boolean? {
+        fun read(n: AccessibilityNodeInfo): Boolean? {
+            if (n.isCheckable) return n.isChecked
+            val desc = n.contentDescription?.toString().orEmpty()
+            if (desc.contains("已选") || desc.contains("选中")) return true
+            if (desc.contains("未选")) return false
+            return null
+        }
+        read(node)?.let { return it }
+        val parent = node.parent ?: return null
+        try {
+            read(parent)?.let { return it }
+            val n = minOf(parent.childCount, 8)
+            for (i in 0 until n) {
+                val child = parent.getChild(i) ?: continue
+                try {
+                    read(child)?.let { return it }
+                } finally {
+                    try {
+                        child.recycle()
+                    } catch (_: Exception) {
+                    }
+                }
+            }
+            return null
+        } finally {
+            try {
+                parent.recycle()
+            } catch (_: Exception) {
+            }
+        }
+    }
+
+    private fun press(node: AccessibilityNodeInfo, rect: Rect) {
+        if (node.performAction(AccessibilityNodeInfo.ACTION_CLICK)) return
+        val parent = node.parent
+        try {
+            if (parent != null && parent.performAction(AccessibilityNodeInfo.ACTION_CLICK)) return
+        } finally {
+            try {
+                parent?.recycle()
+            } catch (_: Exception) {
+            }
+        }
+        tap(rect.centerX().toFloat(), rect.centerY().toFloat())
     }
 
     private fun skipIn(root: AccessibilityNodeInfo): Boolean {
