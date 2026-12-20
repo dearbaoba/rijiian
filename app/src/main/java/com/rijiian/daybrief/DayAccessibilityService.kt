@@ -352,7 +352,18 @@ class DayAccessibilityService : AccessibilityService() {
             val dm = resources.displayMetrics
             val sw = dm.widthPixels
             val sh = dm.heightPixels
-            if (wideOffer(root, sw)) {
+            var popup = false
+            for (n in ads) {
+                val label = nodeLabel(n)
+                if (!label.contains("广告") || label.length > 8) continue
+                val rect = Rect()
+                n.getBoundsInScreen(rect)
+                if (rect.centerY() in (sh * 0.18).toInt()..(sh * 0.62).toInt()) {
+                    popup = true
+                    break
+                }
+            }
+            if (popup) {
                 val x = sw * 0.893f
                 val y = sh * 0.248f
                 tap(x, y)
@@ -394,30 +405,6 @@ class DayAccessibilityService : AccessibilityService() {
                 }
             }
         }
-    }
-
-    private fun wideOffer(root: AccessibilityNodeInfo, sw: Int): Boolean {
-        val words = arrayOf("立即购买", "了解更多", "领取优惠", "立即抢购", "了解详情", "立即领取", "立即下载")
-        for (word in words) {
-            val nodes = root.findAccessibilityNodeInfosByText(word).orEmpty()
-            try {
-                for (n in nodes) {
-                    val label = nodeLabel(n)
-                    if (label.length > 8 || !label.contains(word)) continue
-                    val rect = Rect()
-                    n.getBoundsInScreen(rect)
-                    if (rect.width() > sw * 0.35f) return true
-                }
-            } finally {
-                for (n in nodes) {
-                    try {
-                        n.recycle()
-                    } catch (_: Exception) {
-                    }
-                }
-            }
-        }
-        return false
     }
 
     private fun skipInSlow(root: AccessibilityNodeInfo): Boolean {
