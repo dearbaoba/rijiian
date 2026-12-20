@@ -265,18 +265,19 @@ class AutoSwipe(private val service: AccessibilityService) {
         val d = service.resources.displayMetrics.density
         val btn = TextView(service).apply {
             text = "停止上滑"
-            setTextColor(0xF2FFFFFF.toInt())
+            setTextColor(0xFFFFFFFF.toInt())
             textSize = 15f
+            typeface = android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.NORMAL)
             gravity = Gravity.CENTER
-            val hPad = (22 * d).toInt()
-            val vPad = (12 * d).toInt()
+            val hPad = (18 * d).toInt()
+            val vPad = (10 * d).toInt()
             setPadding(hPad, vPad, hPad, vPad)
             background = android.graphics.drawable.GradientDrawable().apply {
                 shape = android.graphics.drawable.GradientDrawable.RECTANGLE
-                cornerRadius = 28 * d
-                setColor(0xB31A1A1E.toInt())
-                setStroke((1 * d).toInt(), 0x40FFFFFF)
+                cornerRadius = 100 * d
+                setColor(0xE6333333.toInt())
             }
+            elevation = 6 * d
             setOnClickListener { userStop("停止按钮") }
         }
         val lp = WindowManager.LayoutParams(
@@ -287,7 +288,7 @@ class AutoSwipe(private val service: AccessibilityService) {
             PixelFormat.TRANSLUCENT,
         ).apply {
             gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
-            y = (72 * d).toInt()
+            y = (96 * d).toInt()
         }
         try {
             wm.addView(btn, lp)
