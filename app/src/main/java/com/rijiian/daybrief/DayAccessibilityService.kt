@@ -313,79 +313,111 @@ class DayAccessibilityService : AccessibilityService() {
         val now = System.currentTimeMillis()
         if (now - lastAdTry < 160) return
         lastAdTry = now
-        val root = rootInActiveWindow ?: return
+        val roots = ArrayList<AccessibilityNodeInfo>()
+        try {
+            for (w in windows.orEmpty()) {
+                val r = w.root ?: continue
+                if (r.packageName?.toString() == "com.tencent.mm") roots.add(r) else r.recycle()
+            }
+        } catch (_: Exception) {
+        }
+        if (roots.isEmpty()) {
+            val r = rootInActiveWindow ?: return
+            roots.add(r)
+        }
         var tapped = false
         try {
-            if (root.packageName?.toString() == "com.tencent.mm" && skipIn(root)) tapped = true
+            for (root in roots) {
+                if (skipIn(root)) {
+                    tapped = true
+                    break
+                }
+            }
         } catch (_: Exception) {
         } finally {
-            try {
-                root.recycle()
-            } catch (_: Exception) {
+            for (r in roots) {
+                try {
+                    r.recycle()
+                } catch (_: Exception) {
+                }
             }
         }
         if (tapped) suppressClickUntil = now + 900
     }
 
     private fun skipIn(root: AccessibilityNodeInfo): Boolean {
-        val dm = resources.displayMetrics
-        val sw = dm.widthPixels
-        val sh = dm.heightPixels
-        var sawAd = false
-        var sawOffer = false
-        var skip: Rect? = null
-        var seen = 0
-        fun walk(node: AccessibilityNodeInfo?, depth: Int) {
-            if (node == null || depth > 16 || seen > 320) return
-            if (sawAd && sawOffer) return
-            seen++
-            val label = nodeLabel(node)
-            if (label.length in 1..12) {
-                if (!sawAd && label.contains("广告") && label.length <= 8) sawAd = true
-                if (!sawOffer && label.length <= 8 && isOffer(label)) {
+        val ads = root.findAccessibilityNodeInfosByText("广告").orEmpty()
+        try {
+            if (ads.none { val label = nodeLabel(it); label.contains("广告") && label.length <= 8 }) return false
+            val dm = resources.displayMetrics
+            val sw = dm.widthPixels
+            val sh = dm.heightPixels
+            if (wideOffer(root, sw)) {
+                val x = sw * 0.893f
+                val y = sh * 0.248f
+                tap(x, y)
+                RunLog.line("关掉广告叉 ${x.toInt()},${y.toInt()}")
+                return true
+            }
+            val skips = root.findAccessibilityNodeInfosByText("跳过").orEmpty()
+            try {
+                var best: Rect? = null
+                var bestArea = Int.MAX_VALUE
+                for (n in skips) {
+                    val label = nodeLabel(n)
+                    if (!label.contains("跳过") || label.length > 10) continue
                     val rect = Rect()
-                    node.getBoundsInScreen(rect)
-                    if (rect.width() > sw * 0.35) sawOffer = true
+                    n.getBoundsInScreen(rect)
+                    if (rect.centerY() >= sh * 0.25 || rect.width() !in 9 until (sw * 0.6).toInt()) continue
+                    val area = rect.width() * rect.height()
+                    if (area < bestArea) {
+                        best = Rect(rect)
+                        bestArea = area
+                    }
                 }
-                if (skip == null && label.contains("跳过")) {
-                    val rect = Rect()
-                    node.getBoundsInScreen(rect)
-                    if (rect.centerY() < sh * 0.25 && rect.width() in 9 until (sw * 0.6).toInt()) skip = Rect(rect)
+                val at = best ?: return false
+                tap(at.centerX().toFloat(), at.centerY().toFloat())
+                return true
+            } finally {
+                for (n in skips) {
+                    try {
+                        n.recycle()
+                    } catch (_: Exception) {
+                    }
                 }
             }
-            val n = minOf(node.childCount, 16)
-            for (i in 0 until n) {
-                if (sawAd && sawOffer) return
-                val child = node.getChild(i) ?: continue
+        } finally {
+            for (n in ads) {
                 try {
-                    walk(child, depth + 1)
-                } finally {
+                    n.recycle()
+                } catch (_: Exception) {
+                }
+            }
+        }
+    }
+
+    private fun wideOffer(root: AccessibilityNodeInfo, sw: Int): Boolean {
+        val words = arrayOf("立即购买", "了解更多", "领取优惠", "立即抢购", "了解详情", "立即领取", "立即下载")
+        for (word in words) {
+            val nodes = root.findAccessibilityNodeInfosByText(word).orEmpty()
+            try {
+                for (n in nodes) {
+                    val label = nodeLabel(n)
+                    if (label.length > 8 || !label.contains(word)) continue
+                    val rect = Rect()
+                    n.getBoundsInScreen(rect)
+                    if (rect.width() > sw * 0.35f) return true
+                }
+            } finally {
+                for (n in nodes) {
                     try {
-                        child.recycle()
+                        n.recycle()
                     } catch (_: Exception) {
                     }
                 }
             }
         }
-        walk(root, 0)
-        val skipAt = skip
-        if (skipAt != null && sawAd) {
-            tap(skipAt.centerX().toFloat(), skipAt.centerY().toFloat())
-            return true
-        }
-        if (sawAd && sawOffer) {
-            tap(sw * 0.893f, sh * 0.248f)
-            RunLog.line("关掉广告叉")
-            return true
-        }
         return false
-    }
-
-    private fun isOffer(label: String): Boolean {
-        return label.contains("了解更多") || label.contains("了解详情") || label.contains("领取优惠") ||
-            label.contains("立即购买") || label.contains("立即抢购") || label.contains("立即领取") ||
-            label.contains("立即下载") || label.contains("查看详情") || label.contains("去看看") ||
-            label.contains("免费领取")
     }
 
     private fun skipInSlow(root: AccessibilityNodeInfo): Boolean {
