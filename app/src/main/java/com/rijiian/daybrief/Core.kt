@@ -160,12 +160,22 @@ object Apps {
 
     private val labels = HashMap<String, String>()
 
+    fun isIme(pkg: String): Boolean {
+        if (pkg.isBlank()) return false
+        val p = pkg.lowercase(Locale.ROOT)
+        return p.contains("inputmethod") || p.contains(".ime") || p.endsWith(".keyboard")
+    }
+
+    fun isLauncher(pkg: String): Boolean {
+        if (pkg.isBlank()) return false
+        val p = pkg.lowercase(Locale.ROOT)
+        return p.contains("launcher") || p.endsWith(".home") || p == "com.miui.home" || p.contains("quickstep")
+    }
+
     fun isIgnored(pkg: String): Boolean {
         if (pkg.isBlank() || pkg == "com.rijiian.daybrief") return true
         if (pkg == "android" || pkg == "com.android.systemui") return true
-        val p = pkg.lowercase(Locale.ROOT)
-        if (p.contains("inputmethod") || p.contains(".ime") || p.endsWith(".keyboard")) return true
-        if (p.contains("launcher") || p.endsWith(".home") || p == "com.miui.home" || p.contains("quickstep")) return true
+        if (isIme(pkg) || isLauncher(pkg)) return true
         return false
     }
 

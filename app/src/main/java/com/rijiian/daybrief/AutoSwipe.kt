@@ -1,16 +1,20 @@
 package com.rijiian.daybrief
 
 import android.accessibilityservice.AccessibilityService
+import android.accessibilityservice.AccessibilityService.GestureResultCallback
 import android.accessibilityservice.GestureDescription
 import android.graphics.Path
+import android.graphics.Rect
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.view.accessibility.AccessibilityEvent
+import android.view.accessibility.AccessibilityNodeInfo
 import android.graphics.PixelFormat
 import android.view.Gravity
 import android.view.WindowManager
 import android.widget.TextView
+import kotlin.math.abs
 
 /** 你先向上滑，才接着滑。点屏幕、下滑、返回或离开当前应用就停。 */
 class AutoSwipe(private val service: AccessibilityService) {
@@ -20,10 +24,15 @@ class AutoSwipe(private val service: AccessibilityService) {
     private var pkg = ""
     private var ignoreUntil = 0L
     private var handsOffUntil = 0L
+    private var quietUntil = 0L
+    private var gestureGen = 0
     private var feedAt = 0L
-    private var feedLines = emptyList<String>()
+    private var feedQueued = false
+    private var feedMarks = emptyList<Mark>()
     private var stopView: TextView? = null
+    private val cursors = HashMap<String, Cursor>()
     private val next = Runnable { step() }
+    private val feedSample = Runnable { sampleFeed(pkg, false) }
 
     fun interrupt(why: String) {
         if (running) userStop(why)
@@ -32,9 +41,15 @@ class AutoSwipe(private val service: AccessibilityService) {
     fun stop() {
         if (!running && stopView == null) return
         running = false
+        gestureGen++
+        pkg = ""
+        feedMarks = emptyList()
+        feedAt = 0L
+        cursors.clear()
         Notif.swipeRunning = false
         hideStop()
         handler.removeCallbacks(next)
+        handler.removeCallbacks(feedSample)
         show("自动上滑已停")
     }
 
@@ -57,30 +72,61 @@ class AutoSwipe(private val service: AccessibilityService) {
             AccessibilityEvent.TYPE_VIEW_CLICKED,
             AccessibilityEvent.TYPE_VIEW_LONG_CLICKED,
             AccessibilityEvent.TYPE_VIEW_TEXT_CHANGED,
-            -> if (running) userStop(typeName(event.eventType))
-            AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED -> if (running && now >= ignoreUntil && leftPage(eventPkg)) userStop("离开页面")
+            -> {
+                if (quiet(eventPkg)) quietUntil = now + 1_400
+                if (running) userStop(typeName(event.eventType))
+            }
+            AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED -> {
+                if (eventPkg == pkg || quiet(eventPkg)) quietUntil = now + 1_400
+                if (running && now >= ignoreUntil && leftPage(eventPkg)) userStop("离开页面")
+            }
         }
     }
 
     private fun onScroll(event: AccessibilityEvent, eventPkg: String, now: Long) {
         val dir = direction(event)
+        if (quiet(eventPkg)) {
+            if (now < ignoreUntil) return
+            if (dir < 0 && running && (eventPkg.isBlank() || eventPkg == pkg)) {
+                userStop("向下滑")
+                return
+            }
+            if (dir > 0 && !running) {
+                arm(eventPkg, now)
+                return
+            }
+            if (!feedQueued) {
+                feedQueued = true
+                handler.postDelayed({
+                    feedQueued = false
+                    sampleFeed(eventPkg, false)
+                }, 90)
+            }
+            return
+        }
         if (now < ignoreUntil) return
         if (running) {
             if (dir < 0 && (eventPkg.isBlank() || eventPkg == pkg)) userStop("向下滑")
             return
         }
-        if (quiet(eventPkg)) return
         if (dir == 1) arm(eventPkg, now)
     }
 
     private fun userStop(why: String) {
-        handsOffUntil = System.currentTimeMillis() + 4_000
+        handsOffUntil = System.currentTimeMillis() + coolDown(why)
         note("上滑停止 $why")
         stop()
     }
 
+    private fun coolDown(why: String): Long = when (why) {
+        "向下滑", "手指打断" -> 2_000
+        "返回", "离开页面", "主页", "最近任务" -> 1_500
+        "停止按钮" -> 3_000
+        else -> 2_500
+    }
+
     private fun arm(eventPkg: String, now: Long) {
-        if (now < handsOffUntil) return
+        if (now < handsOffUntil || now < quietUntil) return
         val kind = kindOf(eventPkg) ?: return
         pkg = eventPkg
         video = kind == "video"
@@ -109,7 +155,6 @@ class AutoSwipe(private val service: AccessibilityService) {
             stop()
             return
         }
-        schedule()
     }
 
     private fun schedule() {
@@ -129,73 +174,182 @@ class AutoSwipe(private val service: AccessibilityService) {
             moveTo(x, y0)
             lineTo(x, y1)
         }
-        ignoreUntil = System.currentTimeMillis() + duration + 500
+        val gen = ++gestureGen
+        val now = System.currentTimeMillis()
+        ignoreUntil = now + duration + SETTLE_MS
         val gesture = GestureDescription.Builder()
             .addStroke(GestureDescription.StrokeDescription(path, 0, duration))
             .build()
-        return service.dispatchGesture(gesture, null, null)
+        val ok = service.dispatchGesture(gesture, object : GestureResultCallback() {
+            override fun onCompleted(gestureDescription: GestureDescription?) {
+                handler.post { if (gen == gestureGen) finishGesture(gen) }
+            }
+
+            override fun onCancelled(gestureDescription: GestureDescription?) {
+                handler.post {
+                    if (gen == gestureGen && running) userStop("手指打断")
+                }
+            }
+        }, handler)
+        if (!ok) return false
+        handler.postDelayed({
+            if (gen == gestureGen && running) finishGesture(gen)
+        }, duration + 900)
+        return true
+    }
+
+    private fun finishGesture(gen: Int) {
+        if (gen != gestureGen || !running) return
+        gestureGen++
+        val now = System.currentTimeMillis()
+        ignoreUntil = now + SETTLE_MS
+        if (quiet(pkg)) handler.postDelayed({
+            if (running && quiet(pkg)) sampleFeed(pkg, true)
+        }, SETTLE_MS)
+        schedule()
     }
 
     private fun leftPage(eventPkg: String): Boolean {
         if (eventPkg.isBlank() || eventPkg == pkg) return false
+        if (eventPkg == "android" || eventPkg == "com.android.systemui") return false
+        if (Apps.isIme(eventPkg) || Apps.isLauncher(eventPkg)) return true
         return !Apps.isIgnored(eventPkg)
     }
 
     private fun direction(event: AccessibilityEvent): Int {
+        val cls = event.className?.toString().orEmpty()
+        if (cls.contains("ViewPager") || cls.contains("HorizontalScroll") || cls.contains("TabLayout")) return 0
+        var dy = 0
+        var dx = 0
         if (Build.VERSION.SDK_INT >= 28) {
-            val dy = event.scrollDeltaY
-            if (dy > 12) return 1
-            if (dy < -12) return -1
+            if (event.scrollDeltaY != -1) dy = event.scrollDeltaY
+            if (event.scrollDeltaX != -1) dx = event.scrollDeltaX
         }
-        if (event.fromIndex >= 0 && event.toIndex > event.fromIndex) return 1
-        if (event.toIndex >= 0 && event.fromIndex > event.toIndex) return -1
+        if (abs(dx) > 12 && abs(dx) >= abs(dy)) return 0
+        if (dy > 12) return 1
+        if (dy < -12) return -1
+        return indexDirection(event, cls)
+    }
+
+    private fun indexDirection(event: AccessibilityEvent, cls: String): Int {
+        val from = event.fromIndex
+        val to = event.toIndex
+        val scrollY = if (Build.VERSION.SDK_INT >= 28 && event.scrollY >= 0) event.scrollY else -1
+        val count = event.itemCount
+        val key = "${event.packageName}|${event.windowId}|$cls"
+        val prev = cursors[key]
+        val now = System.currentTimeMillis()
+        cursors[key] = Cursor(scrollY, from, to, count, now)
+        if (prev == null || now - prev.at > 800) return 0
+        if (count > 0 && prev.count > 0 && abs(count - prev.count) > maxOf(8, prev.count / 2)) return 0
+        if (scrollY >= 0 && prev.y >= 0 && scrollY != prev.y) {
+            return if (scrollY > prev.y) 1 else -1
+        }
+        if (from >= 0 && prev.from >= 0 && from != prev.from) {
+            return if (from > prev.from) 1 else -1
+        }
         return 0
     }
 
     /** 不向系统报告滑动方向的应用（目前是 X）才看文字有没有被滑走。能上报的应用不走这里。 */
     private fun onFeed(eventPkg: String, now: Long) {
-        if (now < ignoreUntil || now - feedAt < 700) return
+        if (now < ignoreUntil) return
+        if (now - feedAt < 200) {
+            if (!feedQueued) {
+                feedQueued = true
+                handler.removeCallbacks(feedSample)
+                handler.postDelayed(feedSample, 200)
+            }
+            return
+        }
+        sampleFeed(eventPkg, false)
+    }
+
+    private fun sampleFeed(expectPkg: String, observeOnly: Boolean) {
+        feedQueued = false
+        if (!allowed()) return
+        val now = System.currentTimeMillis()
+        if (!observeOnly && now < ignoreUntil) return
+        val root = service.rootInActiveWindow ?: return
+        val nowPkg = root.packageName?.toString().orEmpty()
+        val marks = try {
+            peekMarks(root)
+        } finally {
+            try {
+                root.recycle()
+            } catch (_: Exception) {
+            }
+        }
+        if (!quiet(nowPkg) || (expectPkg.isNotBlank() && nowPkg != expectPkg)) return
+        if (running && nowPkg != pkg) return
+        if (marks.size < 2) return
+        val prev = feedMarks
+        val prevAt = feedAt
+        feedMarks = marks
         feedAt = now
-        val lines = peekLines()
-        if (lines.size < 3) return
-        val prev = feedLines
-        feedLines = lines
-        if (prev.size < 3) return
-        val shift = feedShift(prev, lines)
+        if (observeOnly || prev.size < 2) return
+        val shift = feedShift(prev, marks, now - prevAt)
         if (running) {
             if (shift < 0) userStop("向下滑")
             return
         }
-        if (shift > 0) arm(eventPkg, now)
+        if (shift > 0 && now >= quietUntil) arm(nowPkg, now)
+        if (shift < 0) handsOffUntil = now + 2_000
     }
 
-    private fun feedShift(prev: List<String>, next: List<String>): Int {
-        if (prev.first() == next.first()) return 0
-        val shared = prev.count { it in next }
-        if (shared < 2) {
-            // 向上甩过一整屏时，旧句子会全部离开。这不是换了一个页面。
-            return if (shared == 0 && prev.size >= 4 && next.size >= 4) 1 else 0
+    private fun feedShift(prev: List<Mark>, next: List<Mark>, ageMs: Long): Int {
+        val used = BooleanArray(next.size)
+        val deltas = ArrayList<Int>(prev.size)
+        for (mark in prev) {
+            var found = -1
+            for (i in next.indices) {
+                if (!used[i] && next[i].text == mark.text) {
+                    found = i
+                    break
+                }
+            }
+            if (found < 0) continue
+            used[found] = true
+            deltas.add(next[found].y - mark.y)
         }
-        val rose = prev.indexOf(next.first())
-        if (rose >= 2) return 1
-        val sank = next.indexOf(prev.first())
-        if (sank >= 2) return -1
+        if (deltas.isNotEmpty() && (deltas.size >= 2 || prev.size <= 2)) {
+            deltas.sort()
+            val median = deltas[deltas.size / 2]
+            val th = feedThreshold()
+            if (median <= -th) return 1
+            if (median >= th) return -1
+            return 0
+        }
+        if (deltas.isEmpty() && prev.size >= 4 && next.size >= 4 && !running && ageMs in 1..4_500) return 1
         return 0
     }
 
-    private fun peekLines(): List<String> {
-        val root = service.rootInActiveWindow ?: return emptyList()
-        val out = ArrayList<String>(12)
+    private fun feedThreshold(): Int {
+        val h = service.resources.displayMetrics.heightPixels
+        return maxOf(32, (h * 0.03f).toInt())
+    }
+
+    private fun peekMarks(root: AccessibilityNodeInfo): List<Mark> {
+        val h = service.resources.displayMetrics.heightPixels
+        val out = ArrayList<Mark>(10)
         val seen = HashSet<String>()
         var nodes = 0
-        fun walk(node: android.view.accessibility.AccessibilityNodeInfo?, depth: Int) {
-            if (node == null || depth > 16 || out.size >= 12 || nodes > 220) return
+        fun walk(node: AccessibilityNodeInfo?, depth: Int) {
+            if (node == null || depth > 14 || out.size >= 10 || nodes > 160) return
             nodes++
             val t = node.text?.toString()?.replace(Regex("\\s+"), " ")?.trim().orEmpty()
                 .ifEmpty { node.contentDescription?.toString()?.replace(Regex("\\s+"), " ")?.trim().orEmpty() }
-            val letters = t.count { it.isLetter() || it.code in 0x4E00..0x9FFF }
-            if (t.length in 8..90 && letters >= 4 && seen.add(t)) out.add(t)
-            val n = minOf(node.childCount, 14)
+            if (!noise(t) && seen.add(t)) {
+                val rect = Rect()
+                node.getBoundsInScreen(rect)
+                if (rect.width() > 0 && rect.height() > 0 && rect.bottom > h * 0.12) {
+                    val tall = rect.height() > h * 0.45
+                    val y = if (tall) rect.top else rect.centerY()
+                    val inBand = y > h * 0.08 && y < h * 0.90
+                    if (tall || inBand) out.add(Mark(t, y))
+                }
+            }
+            val n = minOf(node.childCount, 12)
             for (i in 0 until n) {
                 val child = node.getChild(i) ?: continue
                 try {
@@ -211,14 +365,23 @@ class AutoSwipe(private val service: AccessibilityService) {
         try {
             walk(root, 0)
         } catch (_: Exception) {
-        } finally {
-            try {
-                root.recycle()
-            } catch (_: Exception) {
-            }
         }
         return out
     }
+
+    private fun noise(t: String): Boolean {
+        if (t.length !in 6..90) return true
+        val letters = t.count { it.isLetter() || it.code in 0x4E00..0x9FFF }
+        if (letters < 4) return true
+        if (t in feedChrome) return true
+        if (t.matches(Regex("\\d+([.,]\\d+)?[kKmM万]?"))) return true
+        if (t.length <= 8 && t.matches(Regex("\\d+\\s*(秒|分钟|小时|天|周|分|时前|分钟前|小时前).*"))) return true
+        return false
+    }
+
+    private class Mark(val text: String, val y: Int)
+
+    private class Cursor(val y: Int, val from: Int, val to: Int, val count: Int, val at: Long)
 
     private fun quiet(pkgName: String): Boolean {
         if (pkgName == "com.twitter.android" || pkgName.startsWith("com.twitter.") || pkgName == "com.x.android") return true
@@ -305,6 +468,14 @@ class AutoSwipe(private val service: AccessibilityService) {
             service.getSystemService(WindowManager::class.java)?.removeView(view)
         } catch (_: Exception) {
         }
+    }
+
+    companion object {
+        private const val SETTLE_MS = 420L
+        private val feedChrome = setOf(
+            "为你推荐", "正在关注", "显示更多", "显示更少", "For you", "Following",
+            "广告", "回复", "转发", "喜欢", "搜索", "推荐", "关注",
+        )
     }
 }
 
