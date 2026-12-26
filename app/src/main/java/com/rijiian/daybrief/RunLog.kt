@@ -30,8 +30,8 @@ object RunLog {
         synchronized(lock) {
             try {
                 file.appendText(row)
-                if (file.length() > 160_000) {
-                    val tail = file.readText().takeLast(80_000)
+                if (file.length() > 400_000) {
+                    val tail = file.readText().takeLast(250_000)
                     file.writeText(tail)
                 }
             } catch (_: Exception) {

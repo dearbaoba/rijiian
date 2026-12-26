@@ -11,8 +11,8 @@ android {
         applicationId = "com.rijiian.daybrief"
         minSdk = 26
         targetSdk = 34
-        versionCode = 52
-        versionName = "1.0.51"
+        versionCode = 55
+        versionName = "1.0.54"
     }
 
     val keystore = file("../rijiian-release.keystore")

@@ -18,16 +18,18 @@ import java.util.Calendar
 import java.util.concurrent.TimeUnit
 
 object GrokBrief {
-    const val defaultPrompt = """你是这个人的日记编辑。材料在附件文本里，每行以时间开头，并标了「看到」「写下」「搜索」「在播」或「打开」。这些已经去掉了按钮和重复，但仍然可能有碎片。
+    const val defaultPrompt = """你是这个人的日记编辑。材料在附件里，每行以时间开头，并标了「看到」「写下」「搜索」「在播」或「打开」。材料里有很多一眼而过的碎片，那些不是今天的日记。
 
-写成一份中文简报，遵守这些规则：
-1. 先把同一件事并成一个主题。主题可以是一篇文章、一段聊天、一条视频、一次搜索，或他写下的一件事。不要按应用名罗列，不要写用了多久。
-2. 主题按它第一次出现的时间排列。每个主题用一行小标题，小标题里写上大致时间。
-3. 小标题下面用一段话，按时间把这件事说完：先看到什么，后来又出现什么，他写下或发出了什么。抓住谁、什么事、最有分量的一句原话、文章或视频到底在讲什么。材料里的「停留N秒」是他在这一屏停了多久，停得越久越说明他在意，优先写这些；只有一两秒的扫过可以不写。
-4. 只写材料里有的。看不懂的碎片、广告和「跳过」丢掉，不要编。材料按小时分段时，每一个有内容的小时都要写到，白天不能整段空着，不要只写凌晨和夜里。
+先挑出这一天的关键事件，再写。关键事件只有这几类：他停下来看的、亲手写下或发出的、反复出现的同一件事。只扫到标题、左右投票、广告和「跳过」，都不是事件，名字也不要出现。一天通常只留下几件，不要凑满。
+
+写成中文简报，遵守这些规则：
+1. 一件事只出现一次。不要按应用名分开，不要按小时交账。
+2. 每件事一行小标题，写清这件事是什么，并带上大致时间。时间用阿拉伯数字、24小时制，例如 06:26。
+3. 小标题下一整段把这件事展开：它是什么、后来怎样发展、公开说法里的来龙去脉、他看到了哪一句、又写下了什么。可以检索来补全这件事，但只补材料里已经出现的事件，不要另外找新闻充数。停留越久越该写细；正文里不要报停留了几秒。
+4. 材料里没有的选择、结果、心情不要编。看不懂的碎片丢掉。
 5. 密码、验证码、银行卡号不要出现。
-6. 不要用项目符号，不要写「第1条」。主题之间空一行。
-7. 最后单独一行，以「如果只留一句：」开头，只留今天最值得记住的一件事。不要先说打算怎么写，第一句就进入这一天。"""
+6. 不要用项目符号，不要写「第1条」。主题之间空一行，小标题和正文之间不空行。
+7. 不要先说准备核对。第一句就是第一件关键的事。"""
 
     private val jsonType = "application/json; charset=utf-8".toMediaType()
     private val http = OkHttpClient.Builder()
@@ -46,7 +48,7 @@ object GrokBrief {
         val day = Times.dayKey(now)
         val system = promptTemplate.trim().ifBlank { defaultPrompt }
         val covered = coverHours(packed.text)
-        val prompt = "日期：$date\n\n材料已按小时标成【08:00】这样的段，从早到晚排好。每一个有内容的小时都要在简报里出现，白天不能整段空着。直接写简报，不要先说准备核对或打算怎么写，不要停在预告。"
+        val prompt = "日期：$date\n\n材料已按小时标好，只供挑选。不要按小时交账，不要把每个小时都写上。只写当天少数关键事件。一眼而过的不要出现。来龙去脉直接写进正文，不要先写一句预告。"
         val head = covered.take(800)
         step("第 2 步 · 打包文件\nrijiian-$day.txt\n${packed.kept} 条收成 ${covered.length} 字，覆盖 ${hourList(covered)}。\n原文 ${packed.text.length} 字，太长时模型会丢掉中间，所以每个小时只留停得最久的几条。\n\n这次提交的提示词：\n$system\n\n附带说明：\n$prompt\n\n文件开头：\n$head")
         val text = call(key.trim(), system, prompt, covered, "rijiian-$day.txt", step).trim()
@@ -166,15 +168,23 @@ object GrokBrief {
     private fun call(key: String, system: String, prompt: String, material: String, filename: String, step: (String) -> Unit): String {
         val fileId = upload(key, filename, material, step)
         try {
-            val first = ask(key, system, prompt, material, fileId, step)
-            if (!unfinished(first.text, first.cut)) return first.text
-            step("第 4 步 · 没有写完\n只收到 ${first.text.length} 个字，还不是简报。正在要求直接写完。")
-            val againPrompt = "$prompt\n\n上一次只回了预告就结束。不要预告，不要说准备核对。从最早的时段开始写简报，把这一天写完。"
-            val second = ask(key, system, againPrompt, material, fileId, step)
-            if (unfinished(second.text, second.cut)) {
-                throw IllegalStateException("Grok 只写了 ${second.text.length} 个字就停了，简报没有写完")
+            var got = ask(key, system, prompt, material, fileId, step)
+            var round = 1
+            while (unfinished(got.text, got.cut) && round <= 2) {
+                RunLog.line("判定未写完 第${round}次 字 ${got.text.length} 截断 ${got.cut} 回应 ${got.responseId.ifBlank { "无" }} 头 ${got.text.trim().take(80).replace("\n", " ")}")
+                step("第 4 步 · 接着写\n「${got.text.trim().take(40)}」只是预告，模型已经交卷。沿着这次回应继续要正文。")
+                got = if (got.responseId.isNotBlank()) {
+                    askFollow(key, got.responseId, step)
+                } else {
+                    ask(key, system, "$prompt\n\n不要预告。直接写简报正文。", material, fileId, step)
+                }
+                round++
             }
-            return second.text
+            RunLog.line("判定 ${if (unfinished(got.text, got.cut)) "未写完" else "写完"} 第${round}次 字 ${got.text.length} 截断 ${got.cut} 回应 ${got.responseId.ifBlank { "无" }} 头 ${got.text.trim().take(80).replace("\n", " ")}")
+            if (unfinished(got.text, got.cut)) {
+                throw IllegalStateException("Grok 只写了 ${got.text.length} 个字就停了，简报没有写完")
+            }
+            return got.text
         } finally {
             if (fileId != null) deleteFile(key, fileId)
         }
@@ -190,7 +200,7 @@ object GrokBrief {
         return planning && lines < 6
     }
 
-    private class Asked(val text: String, val cut: Boolean)
+    private class Asked(val text: String, val cut: Boolean, val responseId: String)
 
     private fun ask(key: String, system: String, prompt: String, material: String, fileId: String?, step: (String) -> Unit): Asked {
         val responses = payload(system, prompt, material, fileId)
@@ -204,7 +214,7 @@ object GrokBrief {
         if (first.code in 200..299) {
             val text = if (first.streamed) first.body else pullResponses(first.body)
             step("第 4 步 · 正在读正文\n从回应里取出 ${text.length} 个字。")
-            return Asked(text, first.cut)
+            return Asked(text, first.cut, first.responseId)
         }
         val chat = chatPayload(system, "$prompt\n\n$material")
         step("第 3 步 · 改走备用地址\n第一处没有写成。正在把全文和提示词提交到 https://api.x.ai/v1/chat/completions")
@@ -213,9 +223,36 @@ object GrokBrief {
         if (second.code in 200..299) {
             val text = if (second.streamed) second.body else pullChat(second.body)
             step("第 4 步 · 正在读正文\n从回应里取出 ${text.length} 个字。")
-            return Asked(text, second.cut)
+            return Asked(text, second.cut, second.responseId)
         }
         throw IllegalStateException(explain(if (second.code > 0) second else first))
+    }
+
+    private fun askFollow(key: String, responseId: String, step: (String) -> Unit): Asked {
+        val payload = JSONObject()
+            .put("model", "grok-4.7")
+            .put("previous_response_id", responseId)
+            .put("store", true)
+            .put("stream", true)
+            .put("reasoning_effort", "low")
+            .put("max_output_tokens", 8000)
+            .put(
+                "input",
+                JSONArray().put(
+                    JSONObject().put("role", "user").put(
+                        "content",
+                        "上一句只是预告，简报还没写。不要再预告，不要说准备核对。直接写简报正文。",
+                    ),
+                ),
+            )
+        step("第 4 步 · 接着写\n沿用回应 $responseId，等简报正文。")
+        RunLog.line("接着写 $responseId")
+        val reply = request("https://api.grok.com/v1/responses", key, payload, step)
+        step("第 4 步 · 接着写的回应\nHTTP ${reply.code}\n${preview(reply.body)}")
+        if (reply.code !in 200..299) throw IllegalStateException(explain(reply))
+        val text = if (reply.streamed) reply.body else pullResponses(reply.body)
+        step("第 4 步 · 正在读正文\n从接着写的回应里取出 ${text.length} 个字。")
+        return Asked(text, reply.cut, reply.responseId.ifBlank { responseId })
     }
 
     private fun chatPayload(system: String, user: String): JSONObject {
@@ -245,7 +282,7 @@ object GrokBrief {
         }
         return JSONObject()
             .put("model", "grok-4.7")
-            .put("store", false)
+            .put("store", true)
             .put("stream", true)
             .put("reasoning_effort", "low")
             .put("max_output_tokens", 8000)
@@ -317,7 +354,13 @@ object GrokBrief {
         return if (shown.length <= 500) shown else shown.take(500) + "…"
     }
 
-    private data class Reply(val code: Int, val body: String, val streamed: Boolean = false, val cut: Boolean = false)
+    private data class Reply(
+        val code: Int,
+        val body: String,
+        val streamed: Boolean = false,
+        val cut: Boolean = false,
+        val responseId: String = "",
+    )
 
     private fun request(url: String, key: String, payload: JSONObject, step: (String) -> Unit): Reply {
         var last = Reply(0, "网络失败")
@@ -341,15 +384,15 @@ object GrokBrief {
                     val read = if (resp.code in 200..299 && streamed) {
                         readStream(resp, step, started)
                     } else {
-                        Streamed(resp.body?.string().orEmpty(), false)
+                        Streamed(resp.body?.string().orEmpty(), false, "")
                     }
                     val body = read.text
                     val cost = System.currentTimeMillis() - started
-                    RunLog.line("收到 HTTP ${resp.code} ${resp.protocol} ${cost}ms 正文 ${body.length} 字节 流式 $streamed 截断 ${read.cut}")
+                    RunLog.line("收到 HTTP ${resp.code} ${resp.protocol} ${cost}ms 正文 ${body.length} 字节 流式 $streamed 截断 ${read.cut} 回应 ${read.responseId.ifBlank { "无" }}")
                     if (resp.code !in 200..299) {
                         RunLog.line("错误正文 ${body.replace("\n", " ").take(240)}")
                     }
-                    return Reply(resp.code, body, streamed, read.cut)
+                    return Reply(resp.code, body, streamed, read.cut, read.responseId)
                 }
             } catch (e: Exception) {
                 val cost = System.currentTimeMillis() - started
@@ -360,31 +403,89 @@ object GrokBrief {
         return last
     }
 
-    private class Streamed(val text: String, val cut: Boolean)
+    private class Streamed(val text: String, val cut: Boolean, val responseId: String)
 
     private fun readStream(resp: Response, step: (String) -> Unit, started: Long): Streamed {
-        val source = resp.body?.source() ?: return Streamed("", false)
+        val source = resp.body?.source() ?: return Streamed("", false, "")
         val text = StringBuilder()
+        val counts = LinkedHashMap<String, Int>()
         var pieces = 0
         var sawLine = false
         var cut = false
+        var responseId = ""
         while (!source.exhausted()) {
             val line = source.readUtf8Line() ?: break
             if (!sawLine) {
                 sawLine = true
                 val wait = System.currentTimeMillis() - started
-                RunLog.line("流开始 ${wait}ms ${line.take(120)}")
+                RunLog.line("流开始 ${wait}ms ${line.take(160).replace("\n", " ")}")
                 step("第 4 步 · 开始收到正文\n连接还在，正在往下写。")
             }
-            if (!line.startsWith("data:")) continue
+            if (!line.startsWith("data:")) {
+                if (line.isNotBlank() && !line.contains(".delta")) {
+                    RunLog.line("流其他行 ${line.take(180).replace("\n", " ")}")
+                }
+                continue
+            }
             val data = line.substring(5).trim()
-            if (data.isEmpty() || data == "[DONE]") continue
+            if (data.isEmpty() || data == "[DONE]") {
+                RunLog.line("流标记 ${data.ifEmpty { "空数据" }}")
+                continue
+            }
+            val id = peekId(data)
+            if (id.isNotBlank()) responseId = id
             val before = text.length
             if (appendPiece(text, data)) cut = true
             if (text.length > before) pieces++
+            noteEvent(data, counts, text.length)
         }
-        RunLog.line("流结束 片段 $pieces 字 ${text.length} 截断 $cut")
-        return Streamed(text.toString(), cut)
+        val tally = counts.entries.joinToString(" ") { "${it.key}=${it.value}" }
+        RunLog.line("流结束 片段 $pieces 字 ${text.length} 截断 $cut 回应 ${responseId.ifBlank { "无" }} $tally")
+        RunLog.line("流正文头 ${text.toString().take(100).replace("\n", " ")}")
+        RunLog.line("流正文尾 ${text.toString().takeLast(100).replace("\n", " ")}")
+        return Streamed(text.toString(), cut, responseId)
+    }
+
+    private fun peekId(data: String): String {
+        val obj = try {
+            JSONObject(data)
+        } catch (_: Exception) {
+            return ""
+        }
+        return obj.optJSONObject("response")?.optString("id").orEmpty()
+    }
+
+    private fun noteEvent(data: String, counts: LinkedHashMap<String, Int>, soFar: Int) {
+        val obj = try {
+            JSONObject(data)
+        } catch (_: Exception) {
+            RunLog.line("流不是 JSON ${data.take(160).replace("\n", " ")}")
+            return
+        }
+        val type = obj.optString("type").ifBlank { if (obj.has("choices")) "chat.chunk" else "无类型" }
+        val n = (counts[type] ?: 0) + 1
+        counts[type] = n
+        val notable = type.contains("created") || type.contains("completed") || type.contains("search") ||
+            type.contains("tool") || type.contains("function") || type.contains("output_item") || type == "无类型"
+        if (!notable && n != 1 && n % 40 != 0) return
+        val response = obj.optJSONObject("response")
+        val status = response?.optString("status").orEmpty()
+        val reason = response?.optJSONObject("incomplete_details")?.optString("reason").orEmpty()
+        val id = response?.optString("id").orEmpty()
+        val output = response?.optJSONArray("output")
+        val kinds = if (output == null) "" else (0 until output.length()).joinToString(",") { i ->
+            output.optJSONObject(i)?.optString("type").orEmpty()
+        }
+        val item = obj.optJSONObject("item")?.optString("type").orEmpty()
+        val name = obj.optString("name").ifBlank { obj.optJSONObject("item")?.optString("name").orEmpty() }
+        val choice = obj.optJSONArray("choices")?.optJSONObject(0)
+        val finish = choice?.optString("finish_reason").orEmpty()
+        val delta = obj.optString("delta").ifBlank {
+            choice?.optJSONObject("delta")?.optString("content").orEmpty()
+        }.ifBlank {
+            choice?.optJSONObject("delta")?.optString("reasoning_content").orEmpty()
+        }.take(48).replace("\n", " ")
+        RunLog.line("流事件 第${n}次 type=$type id=$id status=$status reason=$reason item=$item name=$name finish=$finish 累计=$soFar 输出=$kinds 片段=$delta")
     }
 
     private fun appendPiece(text: StringBuilder, data: String): Boolean {

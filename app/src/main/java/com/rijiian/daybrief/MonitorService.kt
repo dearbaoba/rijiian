@@ -106,7 +106,7 @@ class MonitorService : Service() {
             val pm = getSystemService(POWER_SERVICE) as PowerManager
             val lock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "rijiian:brief")
             lock.setReferenceCounted(false)
-            lock.acquire(3 * 60 * 1000L)
+            lock.acquire(15 * 60 * 1000L)
             try {
                 Briefings.generate(this, day) { block ->
                     BriefJob.push(block)
