@@ -20,12 +20,12 @@ import java.util.concurrent.TimeUnit
 object GrokBrief {
     const val defaultPrompt = """你是这个人的日记编辑。材料在附件里，每行以时间开头，并标了「看到」「写下」「搜索」「在播」或「打开」。材料里有很多一眼而过的碎片，那些不是今天的日记。
 
-先挑出这一天的关键事件，再写。关键事件只有这几类：他停下来看的、亲手写下或发出的、反复出现的同一件事。只扫到标题、左右投票、广告和「跳过」，都不是事件，名字也不要出现。一天通常只留下几件，不要凑满。
+先挑出这一天的关键事件，再写。关键事件只有这几类：他停下来看的、亲手写下或发出的、反复出现的同一件事。只扫到标题、左右投票、广告和「跳过」，都不是事件，名字也不要出现。一天只写 3 到 5 件，不要凑满，全文不要超过 1200 字。
 
 写成中文简报，遵守这些规则：
-1. 一件事只出现一次。不要按应用名分开，不要按小时交账。
-2. 每件事一行小标题，写清这件事是什么，并带上大致时间。时间用阿拉伯数字、24小时制，例如 06:26。
-3. 小标题下一整段把这件事展开：它是什么、后来怎样发展、公开说法里的来龙去脉、他看到了哪一句、又写下了什么。可以检索来补全这件事，但只补材料里已经出现的事件，不要另外找新闻充数。停留越久越该写细；正文里不要报停留了几秒。
+1. 一件事只出现一次。不要按应用名分开，不要按小时交账。不要在开头列关键词。
+2. 第一行就是第一件事的小标题。每件事一行小标题，写清这件事是什么，并带上大致时间。时间用阿拉伯数字、24小时制，例如 06:26。
+3. 小标题下一整段把这件事展开：它是什么、后来怎样、他看到的那一句、又写下了什么。只写材料里已经出现的背景，不要说准备去核对，也不要另外找新闻。停留越久越该写细；正文里不要报停留了几秒。
 4. 材料里没有的选择、结果、心情不要编。看不懂的碎片丢掉。
 5. 密码、验证码、银行卡号不要出现。
 6. 不要用项目符号，不要写「第1条」。主题之间空一行，小标题和正文之间不空行。
@@ -52,7 +52,7 @@ object GrokBrief {
         val head = covered.take(800)
         step("第 2 步 · 打包文件\nrijiian-$day.txt\n${packed.kept} 条收成 ${covered.length} 字，覆盖 ${hourList(covered)}。\n原文 ${packed.text.length} 字，太长时模型会丢掉中间，所以每个小时只留停得最久的几条。\n\n这次提交的提示词：\n$system\n\n附带说明：\n$prompt\n\n文件开头：\n$head")
         val text = call(key.trim(), system, prompt, covered, "rijiian-$day.txt", step).trim()
-        if (unfinished(text, false)) throw IllegalStateException("Grok 只写了 ${text.length} 个字就停了，简报没有写完")
+        if (unfinished(text)) throw IllegalStateException("Grok 没有写成简报")
         val body = if (text.startsWith("日笺")) text else "日笺 · $date\n\n$text"
         val done = if (body.contains("由 Grok")) body else "$body\n\n—— 由 Grok 根据这台手机上的记录写成"
         step("第 5 步 · 结果\n$done")
@@ -170,19 +170,21 @@ object GrokBrief {
         try {
             var got = ask(key, system, prompt, material, fileId, step)
             var round = 1
-            while (unfinished(got.text, got.cut) && round <= 2) {
+            while (unfinished(got.text) && round <= 3) {
+                val note = followNote(got.text)
                 RunLog.line("判定未写完 第${round}次 字 ${got.text.length} 截断 ${got.cut} 回应 ${got.responseId.ifBlank { "无" }} 头 ${got.text.trim().take(80).replace("\n", " ")}")
-                step("第 4 步 · 接着写\n「${got.text.trim().take(40)}」只是预告，模型已经交卷。沿着这次回应继续要正文。")
+                step("第 4 步 · 接着写\n${got.text.trim().take(40).ifBlank { "还没有正文" }} 还不能用。按 3 到 5 件关键事重写。")
                 got = if (got.responseId.isNotBlank()) {
-                    askFollow(key, got.responseId, step)
+                    askFollow(key, got.responseId, note, step)
                 } else {
-                    ask(key, system, "$prompt\n\n不要预告。直接写简报正文。", material, fileId, step)
+                    ask(key, system, "$prompt\n\n$note", material, fileId, step)
                 }
                 round++
             }
-            RunLog.line("判定 ${if (unfinished(got.text, got.cut)) "未写完" else "写完"} 第${round}次 字 ${got.text.length} 截断 ${got.cut} 回应 ${got.responseId.ifBlank { "无" }} 头 ${got.text.trim().take(80).replace("\n", " ")}")
-            if (unfinished(got.text, got.cut)) {
-                throw IllegalStateException("Grok 只写了 ${got.text.length} 个字就停了，简报没有写完")
+            RunLog.line("判定 ${if (unfinished(got.text)) "未写完" else "写完"} 第${round}次 字 ${got.text.length} 截断 ${got.cut} 回应 ${got.responseId.ifBlank { "无" }} 头 ${got.text.trim().take(80).replace("\n", " ")}")
+            if (unfinished(got.text)) {
+                val why = if (got.text.length > 4500) "写成了 ${got.text.length} 个字的流水账" else "只写了 ${got.text.length} 个字就停了"
+                throw IllegalStateException("Grok $why，简报没有写完")
             }
             return got.text
         } finally {
@@ -190,14 +192,19 @@ object GrokBrief {
         }
     }
 
-    private fun unfinished(text: String, cut: Boolean): Boolean {
+    private fun unfinished(text: String): Boolean {
         val body = text.trim()
-        if (body.length < 120) return true
-        if (cut && body.length < 800) return true
+        if (body.length < 120 || body.length > 4500) return true
+        if (!Regex("""\d{1,2}:\d{2}""").containsMatchIn(body.take(180))) return true
         val lines = body.lineSequence().count { it.isNotBlank() }
-        val planning = (body.contains("我先") || body.contains("先把")) &&
-            (body.contains("再写") || body.contains("写成简报") || body.contains("再按时间"))
+        val planning = (body.contains("我先") || body.contains("先核对") || body.contains("先把")) &&
+            (body.contains("再写") || body.contains("写成简报") || body.contains("再按"))
         return planning && lines < 6
+    }
+
+    private fun followNote(text: String): String {
+        val shape = "只写 3 到 5 件关键的事。每件先一行小标题，写清这件事，并带 24 小时时间，例如 06:56。小标题下面一段写来龙去脉。第一行就是第一件事情的小标题，不要在开头列关键词，不要预告，不要按小时交账。全文不要超过 1200 字。"
+        return if (text.trim().length > 4500) "刚才太长，而且开头是关键词。删掉关键词，按这个重写。\n$shape" else "上一句只是预告，简报还没写。不要再说准备核对。\n$shape"
     }
 
     private class Asked(val text: String, val cut: Boolean, val responseId: String)
@@ -228,22 +235,17 @@ object GrokBrief {
         throw IllegalStateException(explain(if (second.code > 0) second else first))
     }
 
-    private fun askFollow(key: String, responseId: String, step: (String) -> Unit): Asked {
+    private fun askFollow(key: String, responseId: String, note: String, step: (String) -> Unit): Asked {
         val payload = JSONObject()
             .put("model", "grok-4.7")
             .put("previous_response_id", responseId)
             .put("store", true)
             .put("stream", true)
             .put("reasoning_effort", "low")
-            .put("max_output_tokens", 8000)
+            .put("max_output_tokens", 2500)
             .put(
                 "input",
-                JSONArray().put(
-                    JSONObject().put("role", "user").put(
-                        "content",
-                        "上一句只是预告，简报还没写。不要再预告，不要说准备核对。直接写简报正文。",
-                    ),
-                ),
+                JSONArray().put(JSONObject().put("role", "user").put("content", note)),
             )
         step("第 4 步 · 接着写\n沿用回应 $responseId，等简报正文。")
         RunLog.line("接着写 $responseId")
@@ -260,7 +262,7 @@ object GrokBrief {
             .put("model", "grok-4.7")
             .put("stream", true)
             .put("reasoning_effort", "low")
-            .put("max_completion_tokens", 8000)
+            .put("max_completion_tokens", 2200)
             .put(
                 "messages",
                 JSONArray()
@@ -285,7 +287,7 @@ object GrokBrief {
             .put("store", true)
             .put("stream", true)
             .put("reasoning_effort", "low")
-            .put("max_output_tokens", 8000)
+            .put("max_output_tokens", 2200)
             .put(
                 "input",
                 JSONArray()
